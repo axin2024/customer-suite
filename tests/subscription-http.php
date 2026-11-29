@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use CustomerSuite\Operations;
+use CustomerSuite\Contacts;
 
 require __DIR__.'/SubscriptionFixture.php';
 $db->run("SET timestamp = UNIX_TIMESTAMP('2027-03-01 00:00:00')");
@@ -124,6 +125,101 @@ same(0,$get($finance,$aprilId)['paid_minor'],'Failed import leaves no partial co
 same(200,$post($finance,'billing.import-payments',['csv'=>$paymentCsv],'batch-ok')[0],'Finance imports bank statement CSV');
 same(200,$post($finance,'billing.import-payments',['csv'=>$paymentCsv],'batch-repeat')[0],'Payment import may be safely redelivered');
 same(4250,$get($finance,$aprilId)['paid_minor'],'Actual bank receipt reconciled only once');
+
+$recipients = [];
+$retentionLogins = [];
+foreach (['owner', 'peer'] as $role) {
+    $address = $role . '.retention.' . $tag . '@example.test';
+    $id = $identity->addUser($admin, '续约 ' . $role, $address, $password);
+    $identity->membership($admin, $billing, $id, 'success', true);
+    $session = new WorkbenchClient($base);
+    $session->login($address, $password);
+    $recipients[$role] = [$id, $session];
+    $retentionLogins[$role] = $address;
+}
+[$ownerId, $assigned] = $recipients['owner'];
+[, $unassigned] = $recipients['peer'];
+$fixtureWrite = static fn (string $action, array $fields): array => $billingOps->execute(
+    $admin, $billing, $action, 'retention-web-' . bin2hex(random_bytes(12)), $fields,
+)['result'];
+$fixtureWrite('success.assign', ['agreement_id' => $fixture['agreement'], 'agreement_version' => 1,
+    'owner_id' => $ownerId, 'reason' => '指派案例负责人']);
+$health = $fixtureWrite('success.health', ['agreement_id' => $fixture['agreement']]);
+$contractRenewal = $fixtureWrite('renewal.scan', ['as_of' => '2027-12-01', 'window_days' => 31])['items'][0];
+$contact = (new Contacts($db))->save($admin, $billing, $fixture['payer'], ['name' => '续约联系人', 'job_title' => '采购负责人', 'email' => 'buyer@example.test']);
+$fixtureWrite('contact.permission', ['account_id' => $fixture['payer'], 'id' => $contact['id'], 'version' => 1, 'purpose' => 'success',
+    'channel' => 'email', 'allowed' => true, 'evidence' => 'CONTACT-CONSENT']);
+$job = $fixtureWrite('outreach.queue', ['id' => $contractRenewal['id'], 'version' => 1, 'contact_id' => $contact['id'],
+    'channel' => 'email', 'message' => '本月续约安排']);
+$fixtureWrite('outreach.process', ['id' => $job['id'], 'version' => $job['version']]);
+$anotherCycle = $fixtureWrite('subscription.open', array_replace($fixture['open'] + $fixture['branches'][0],
+    ['term_start' => '2027-05-01', 'term_end' => '2027-07-01']))['subscription_id'];
+$renewal = $fixtureWrite('retention.scan', ['month' => '2027-04'])['items'][0]['renewal_id'];
+$boardCursor = $renewal + 1;
+$boardPath = "/?company=$billing&view=retention&month=2027-04&before=$boardCursor";
+$detailPath = $boardPath . "&id=$renewal";
+$boardScreen = $assigned->call($boardPath);
+same(200, $boardScreen['code'], 'Assigned success user opens April renewal board');
+same(true, str_contains($boardScreen['body'], '集团付款主体') && str_contains($boardScreen['body'], "id=\"retention-$renewal\""),
+    'Board names the payer and gives the case a return anchor');
+$caseScreen = $assigned->call($detailPath);
+same(200, $caseScreen['code'], 'Assigned success user opens renewal detail');
+same(true, str_contains($caseScreen['body'], 'snapshot=' . $health['id'] . '#health-snapshot')
+    && str_contains($caseScreen['body'], '#outreach-' . $job['id']) && str_contains($caseScreen['body'], '仅有演练回执'),
+    'Case links source evidence and identifies simulated outreach');
+same(true, str_contains($caseScreen['body'], htmlspecialchars($boardPath) . "#retention-$renewal"),
+    'Case can return to the original month and page');
+same(false, str_contains($caseScreen['body'], "id=$anotherCycle#subscription-statements"), 'Different subscription cycle is excluded');
+$renewalBill = "/?company=$billing&view=subscriptions&month=2027-04&renewal_case=$renewal&renewal_before=$boardCursor&id=$subscription";
+same(true, str_contains($caseScreen['body'], htmlspecialchars($renewalBill) . '#subscription-statements'), 'Case links to the related subscription bills');
+$billScreen = $assigned->call($renewalBill . "&date=2027-04-30&statement=$aprilId");
+same(200, $billScreen['code'], 'Success user can open the locked April statement from the linked subscription');
+$returnLink = "/?company=$billing&view=retention&month=2027-04&id=$renewal&before=$boardCursor";
+same(true, str_contains($billScreen['body'], htmlspecialchars($returnLink)), 'Locked statement retains the original case and filter');
+same(true, str_contains($billScreen['body'], '跨期调整'), 'Locked statement retains the adjustment lines');
+same(404, $unassigned->call($detailPath)['code'], 'Same-company success user without the assignment cannot open the case');
+same(404, $unassigned->call($renewalBill . "&statement=$aprilId")['code'], 'Renewal context cannot grant billing access');
+same(404, $assigned->call("/?company=$b&view=retention&month=2027-04&id=$renewal")['code'], 'Direct links respect company scope');
+[$followStatus] = $post($assigned, 'retention.follow', ['id' => $renewal, 'version' => 1,
+    'follow_up' => '2027-04-22', 'forecast' => '1150.00', 'reason' => '与采购负责人核对续期范围'], 'assigned-follow');
+same(200, $followStatus, 'Assigned user can save the next action from the case');
+same(true, str_contains($assigned->call($detailPath)['body'], '与采购负责人核对续期范围'), 'Case reads back the persisted follow-up');
+
+$usd = signedSubscriptionPlanFixture($db, $admin, $billing, $fixture['payer'], 'usd' . $tag, 10, 'USD', 'TEAMS-USD', '60.00');
+$usdSubscription = $fixtureWrite('subscription.open', $usd + $fixture['branches'][0])['subscription_id'];
+$fixtureWrite('success.assign', ['agreement_id' => $usd['agreement_id'], 'agreement_version' => 1,
+    'owner_id' => $ownerId, 'reason' => '同一付款主体的美元合同']);
+$usdRenewal = $fixtureWrite('retention.scan', ['month' => '2027-04'])['items'][0]['renewal_id'];
+$usdBill = $fixtureWrite('billing.draft', ['id' => $usdSubscription, 'period' => '2027-04']);
+$fixtureWrite('billing.lock', ['id' => $usdBill['statement_id'], 'version' => $usdBill['statement_rev'], 'digest' => $usdBill['digest']]);
+$summary = json_decode($assigned->call("/api.php?company=$billing&resource=retention&month=2027-04")['body'], true, flags: JSON_THROW_ON_ERROR);
+same(['CNY' => 115000, 'USD' => 72000], array_map('intval', array_column($summary['summary'], 'forecast_minor', 'currency')),
+    'The same payer has two forecast subtotals, no conversion or cross-currency amount');
+same([[$fixture['payer'], 'USD'], [$fixture['payer'], 'CNY']], array_map(static fn (array $case): array => [$case['payer_id'], $case['currency']], $summary['items']),
+    'Both distinct currency cases use the same signed payer');
+
+if ($browserScript = getenv('CRM_TEST_RETENTION_BROWSER')) {
+    $manager = 'change.manager.' . $tag . '@example.test';
+    $managerId = $identity->addUser($admin, '合同经理', $manager, $password);
+    $identity->membership($admin, $billing, $managerId, 'manager', true);
+    $plan = $fixtureWrite('plan.publish', ['code'=>'TEAMS-UPGRADE','name'=>'协作增强','previous_revision'=>0,
+        'effective_on'=>'2027-04-01','currency'=>'CNY','monthly_fee'=>'160.00','service_level'=>'priority',
+        'metrics'=>[['metric'=>'api_calls','included_units'=>150,'overage_fee'=>'2.00']]]);
+    $environment = array_merge(getenv(), ['CRM_TEST_RETENTION_FIXTURE' => json_encode([
+        'url' => $base, 'logins' => $retentionLogins, 'password' => $password,
+        'board' => $boardPath, 'casePath' => $detailPath, 'billPath' => $renewalBill . "&statement=$aprilId",
+        'renewal' => $renewal, 'subscription' => $subscription, 'statement' => $aprilId,
+        'health' => $health['id'], 'outreach' => $job['id'], 'cursor' => $boardCursor,
+        'changeManager' => $manager, 'changePlan' => $plan['plan_id'],
+        'changePath' => "/?company=$billing&view=subscriptions&id=$subscription&date=2027-04-30",
+        'cancellationPath' => "/?company=$billing&view=subscriptions&id=$anotherCycle&date=2027-05-20",
+        'currencyBoard' => "/?company=$billing&view=retention&month=2027-04",
+        'usdRenewal' => $usdRenewal, 'usdSubscription' => $usdSubscription, 'usdStatement' => $usdBill['statement_id'],
+    ], JSON_THROW_ON_ERROR)]);
+    $browser = proc_open(['node', $browserScript], [0 => STDIN, 1 => STDOUT, 2 => STDERR], $pipes, dirname(__DIR__), $environment);
+    same(0, is_resource($browser) ? proc_close($browser) : -1, 'Renewal browser acceptance');
+}
+
 if ($evidenceFile=getenv('CRM_SUBSCRIPTION_EVIDENCE')) {
     $details=$get($customer,$aprilId);
     file_put_contents($evidenceFile,json_encode(['input'=>[$event,array_replace($event,['units'=>110,'event_id'=>'E83','occurred_at'=>'2027-03-12T12:00:00Z'])],

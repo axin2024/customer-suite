@@ -10,6 +10,8 @@ use CustomerSuite\Input;
 use CustomerSuite\Operations;
 use CustomerSuite\Outreach;
 use CustomerSuite\Queries;
+use CustomerSuite\SubscriptionRenewals;
+use CustomerSuite\SubscriptionTerms;
 use CustomerSuite\WebResponse;
 use CustomerSuite\WebSession;
 use CustomerSuite\Workbench;
@@ -97,9 +99,10 @@ try {
             }
             $_SESSION['flash'] = (new Operations($db))->execute($actor, $chosen, $action,
                 Input::key($_POST['request_key'] ?? null, '请求标识', 128), $fields);
+            $_SESSION['flash']['action'] = $action;
         }
         $back['view'] = $view;
-        foreach (['id', 'state', 'queue', 'revision','date','statement','month'] as $parameter) {
+        foreach (['id', 'state', 'queue', 'revision', 'date', 'statement', 'month', 'before', 'renewal_case', 'renewal_before', 'related_before'] as $parameter) {
             if (isset($query[$parameter]) && is_scalar($query[$parameter])) {
                 $back[$parameter] = (string) $query[$parameter];
             }
@@ -123,7 +126,30 @@ try {
             $result = $workbench->settings($actor);
         } elseif ($view !== 'home') {
             $section = Workbench::NAVIGATION[$view];
-            $result = (new Queries($db))->read($actor, $chosen, $view, $query);
+            if ($view === 'retention') {
+                $renewals = new SubscriptionRenewals($db);
+                $month = Input::text($query['month'] ?? gmdate('Y-m'), '最后服务月', 7);
+                SubscriptionTerms::month($month);
+                $before = isset($query['before']) ? Input::id($query['before']) : null;
+                $result = isset($query['id'])
+                    ? ['month' => $month, 'case' => $renewals->workbenchCase($actor, $chosen, Input::id($query['id']),
+                        isset($query['related_before']) ? Input::id($query['related_before']) : PHP_INT_MAX)]
+                    : $renewals->board($actor, $chosen, $month, $before ?? PHP_INT_MAX, true);
+                $result['before'] = $before;
+            } else {
+                $result = (new Queries($db))->read($actor, $chosen, $view, $query);
+            }
+            if ($view === 'subscriptions' && isset($query['id'], $query['renewal_case'], $links['retention'])) {
+                $month = Input::text($query['month'] ?? gmdate('Y-m'), '最后服务月', 7);
+                SubscriptionTerms::month($month);
+                $result['renewal_back'] = ['company' => $chosen, 'view' => 'retention', 'month' => $month,
+                    'id' => Input::id($query['renewal_case'])];
+                foreach (['renewal_before' => 'before', 'related_before' => 'related_before'] as $source => $target) {
+                    if (isset($query[$source])) {
+                        $result['renewal_back'][$target] = Input::id($query[$source]);
+                    }
+                }
+            }
             if ($view === 'subscriptions' && isset($query['id'],$query['statement'])) {
                 $statement = (new CustomerSuite\SubscriptionBilling($db))->detail($actor,$chosen,Input::id($query['statement']));
                 if ($statement['subscription_id'] !== $result['subscription_id']) {

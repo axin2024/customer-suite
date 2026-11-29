@@ -12,31 +12,59 @@ if ($actor->has($chosen,'manager','sales')) {
     };
     $hidden = ['id'=>$result['subscription_id'],'version'=>$result['version']];
     formPanel('试算合同变更',$csrf,'subscription.preview','试算当期费用',$fields,$hidden);
-    if (isset($receipt['result']['proration_minor'])) {
+    if (($receipt['action'] ?? null) === 'subscription.preview'):
         $preview = $receipt['result'];
-        echo '<p role="status">',e($preview['effective_on']),' 生效 · 变更前 ',e($money($preview['before_minor'])),' · 变更后 ',e($money($preview['after_minor'])),' · 差额 ',e($money($preview['proration_minor'])),'</p>';
-    }
+?>
+<section id="change-preview" class="panel table-panel" aria-labelledby="change-preview-title">
+    <h2 id="change-preview-title">合同变更试算</h2>
+    <p><?= e($preview['kind'] === 'cancel' ? '期末取消' : '更换套餐') ?> · 申请 <?= e($preview['requested_on'] ?? $preview['effective_on']) ?> · 生效 <?= e($preview['effective_on']) ?></p>
+    <?php if (isset($preview['periods'])): ?>
+        <div class="table-scroll" tabindex="0" aria-label="固定费试算与入账账期">
+            <table><thead><tr><th scope="col">服务月份</th><th scope="col">变更前固定费</th><th scope="col">变更后固定费</th><th scope="col">差额</th><th scope="col">预计入账</th></tr></thead>
+                <tbody><?php foreach ($preview['periods'] as $period): $difference = $period['after_minor'] - $period['before_minor']; ?>
+                    <tr><th scope="row"><?= e($period['period']) ?></th><td><?= e($money($period['before_minor'])) ?></td>
+                        <td><?= e($money($period['after_minor'])) ?></td><td><?= e($money($difference)) ?></td>
+                        <td><?= e($difference === 0 ? '无调整' : ($period['posts_to'] ?? '旧账期无法补建')) ?></td></tr>
+                <?php endforeach; ?></tbody>
+            </table>
+        </div>
+        <?php if ($preview['benefits'] !== []): ?>
+            <div class="table-scroll" tabindex="0" aria-label="每期权益变更">
+                <table><thead><tr><th scope="col">计量项</th><th scope="col">原配额</th><th scope="col">生效后配额</th></tr></thead>
+                    <tbody><?php foreach ($preview['benefits'] as $benefit): ?>
+                        <tr><th scope="row"><?= e($benefit['metric']) ?></th><td><?= e($benefit['before']) ?></td><td><?= e($benefit['after']) ?></td></tr>
+                    <?php endforeach; ?></tbody>
+                </table>
+            </div>
+        <?php endif; ?>
+    <?php else: ?>
+        <p>变更前 <?= e($money($preview['before_minor'])) ?> · 变更后 <?= e($money($preview['after_minor'])) ?> · 差额 <?= e($money($preview['proration_minor'])) ?></p>
+    <?php endif; ?>
+</section>
+<?php endif;
     formPanel('登记已确认变更',$csrf,'subscription.amend','确认变更',$fields,$hidden);
 }
 if ($finance) {
     formPanel('生成或重算月度草账',$csrf,'billing.draft','计算账单',static fn()=>field('period','账期','month',true,substr($result['date'],0,7)),['id'=>$result['subscription_id']]);
 }
 ?>
-<section class="panel table-panel"><h2>月度账单</h2><p>下月预计固定费 <?= e($money($result['next_fixed_minor'])) ?></p>
-<table><thead><tr><th>账期</th><th>状态</th><th>版本</th><th>金额</th></tr></thead><tbody>
-<?php foreach ($result['statements'] as $item): ?><tr><td><a href="<?= e(url($base+['date'=>$result['date'],'statement'=>$item['id']])) ?>"><?= e($item['billing_period']) ?></a></td>
+<section id="subscription-statements" class="panel table-panel"><h2>月度账单</h2><p>下月预计固定费 <?= e($money($result['next_fixed_minor'])) ?></p>
+<?php if ($result['statements'] === []): ?><p class="empty">暂无可查看的月度账单。</p><?php else: ?>
+<div class="table-scroll" tabindex="0" aria-label="月度账单列表"><table class="subscription-bill-list"><thead><tr><th scope="col">账期</th><th scope="col">状态</th><th scope="col">版本</th><th scope="col">金额</th></tr></thead><tbody>
+<?php foreach ($result['statements'] as $item): ?><tr><td><a href="<?= e(url($base+['date'=>$result['date'],'statement'=>$item['id']])) ?>#subscription-bill"><?= e($item['billing_period']) ?></a></td>
 <td><?= $item['state']==='locked'?'已锁定':'待复核' ?></td><td><?= e($item['revision']) ?></td><td><?= e($money($item['total_minor'])) ?></td></tr><?php endforeach; ?>
-</tbody></table></section>
+</tbody></table></div><?php endif; ?></section>
 <?php if (!isset($result['statement'])) { return; }
 $bill = $result['statement'];
 $ref = ['id'=>$bill['statement_id'],'version'=>$bill['statement_rev']];
 ?>
-<section class="panel table-panel"><h2><?= e($bill['billing_period']) ?> 账单 #<?= e($bill['statement_id']) ?></h2>
+<section id="subscription-bill" class="panel table-panel"><h2><?= e($bill['billing_period']) ?> 账单 #<?= e($bill['statement_id']) ?></h2>
+<?php if (isset($result['renewal_back'])): ?><a class="pager" href="<?= e(url($result['renewal_back'])) ?>">← 返回续约 #<?= e($result['renewal_back']['id']) ?></a><?php endif; ?>
 <p>合计 <?= e($money($bill['total_minor'])) ?> · 争议冻结 <?= e($money($bill['disputed_minor'])) ?> · 已收 <?= e($money($bill['paid_minor'])) ?> · 可收 <?= e($money($bill['collectible_minor'])) ?></p>
-<table><thead><tr><th>账单行</th><th>来源账期</th><th>项目</th><th>原用量号</th><th>计费数量</th><th>金额</th><th>价格版本</th></tr></thead><tbody>
+<div class="table-scroll" tabindex="0" aria-label="账单构成明细"><table><thead><tr><th scope="col">账单行</th><th scope="col">来源账期</th><th scope="col">项目</th><th scope="col">原用量号</th><th scope="col">计费数量</th><th scope="col">金额</th><th scope="col">价格版本</th></tr></thead><tbody>
 <?php foreach ($bill['lines'] as $line): ?><tr><td><?= e($line['id']) ?></td><td><?= e($line['origin_period']) ?></td>
 <td><?= e(['fixed'=>'固定费','overage'=>'超量费','adjustment'=>'跨期调整'][$line['kind']]) ?></td><td><?= e($line['usage_id']) ?></td>
-<td><?= e($line['quantity']) ?></td><td><?= e($money($line['amount_minor'])) ?></td><td>#<?= e($line['plan_id']) ?> / <?= e($line['rate_rev']) ?></td></tr><?php endforeach; ?></tbody></table>
+<td><?= e($line['quantity']) ?></td><td><?= e($money($line['amount_minor'])) ?></td><td>#<?= e($line['plan_id']) ?> / <?= e($line['rate_rev']) ?></td></tr><?php endforeach; ?></tbody></table></div>
 <?php foreach ($bill['credits'] as $credit): ?><p>调整 #<?= e($credit['id']) ?> · 用量 #<?= e($credit['usage_id']) ?> · 减少 <?= e($credit['units']) ?> · <?= e($credit['reason']) ?></p><?php endforeach; ?>
 <?php foreach ($bill['disputes'] as $case): ?><p>争议 #<?= e($case['id']) ?> · <?= e(['open'=>'待复核','held'=>'继续冻结','credited'=>'已抵扣','denied'=>'驳回'][$case['state']]) ?> · <?= e($case['reason']) ?> · <?= e($case['decision_reason']) ?></p>
 <?php if ($finance && in_array($case['state'],['open','held'],true)) {

@@ -52,6 +52,11 @@ $upgrade = $write('plan.publish','plus',['code'=>'TEAMS-PLUS','previous_revision
 $change = ['id'=>$a['subscription_id'],'version'=>1,'kind'=>'change','effective_on'=>'2027-04-16','plan_id'=>$upgrade['plan_id'],'entitlement_rev'=>1,'reason'=>'合同增购增强服务'];
 $preview = $write('subscription.preview','preview',$change);
 same([10000,13000,3000],[$preview['before_minor'],$preview['after_minor'],$preview['proration_minor']],'April 16 upgrade of 60 per month prorates to 30');
+same([
+    ['period'=>'2027-04','before_minor'=>10000,'after_minor'=>13000,'posts_to'=>'2027-04'],
+    ['period'=>'2027-05','before_minor'=>0,'after_minor'=>0,'posts_to'=>'2027-05'],
+],$preview['periods'],'Fixed fee preview compares the affected and following month');
+same([['metric'=>'api_calls','before'=>100,'after'=>150]],$preview['benefits'],'Preview returns the affected entitlement allowance');
 same(10000,$read($a['subscription_id'],'2027-04-30')['fixed_forecast_minor'],'Preview has no effect');
 $amendment = $write('subscription.amend','signed',$change);
 same(2,$amendment['amendment_rev'],'Amendment has new version');
@@ -91,8 +96,12 @@ same(4000,array_values(array_filter($viewBill($march['statement_id'])['lines'],f
 $write('billing.lock','lock-april',['id'=>$apr['statement_id'],'version'=>$apr['statement_rev'],'digest'=>$apr['digest']]);
 $may = $write('billing.draft','may-bill',['id'=>$a['subscription_id'],'period'=>'2027-05']);
 same(0,$may['total_minor'],'Neither expired service nor already-applied credit billed in May');
-$retroChange = $write('subscription.amend','late-amend',array_replace($change,['version'=>2,'effective_on'=>'2027-04-20',
-    'plan_id'=>$a['plan_id'],'entitlement_rev'=>2,'reason'=>'补录已签条款']));
+$retroFields = array_replace($change,['version'=>2,'effective_on'=>'2027-04-20',
+    'plan_id'=>$a['plan_id'],'entitlement_rev'=>2,'reason'=>'补录已签条款']);
+$retroPreview = $write('subscription.preview','preview-late-amend',$retroFields);
+same(['period'=>'2027-04','before_minor'=>13000,'after_minor'=>14430,'posts_to'=>'2027-05'],
+    $retroPreview['periods'][0],'Preview attributes the adjustment to the following unlocked period');
+$retroChange = $write('subscription.amend','late-amend',$retroFields);
 same(1430,$retroChange['proration_minor'],'Late April price increase of 39 for eleven of thirty days');
 $mayUpdated = $write('billing.draft','new-may',['id'=>$a['subscription_id'],'period'=>'2027-05']);
 same([2,1430],[$mayUpdated['statement_rev'],$mayUpdated['total_minor']],'Backdated contractual amendment posts a separate adjustment in May');

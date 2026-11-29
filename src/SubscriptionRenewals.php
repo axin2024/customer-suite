@@ -96,14 +96,19 @@ final class SubscriptionRenewals
         return $result;
     }
 
-    public function board(Access $actor,int $company,string $month,int $before): array
+    public function board(Access $actor,int $company,string $month,int $before,bool $workbench = false): array
     {
         $actor->allow($company,'manager','success');
         [$first,$end] = SubscriptionTerms::month($month);
         $where = ' FROM subscription_renewals r JOIN success_assignments w ON w.company_id=r.company_id AND w.agreement_id=r.agreement_id
             WHERE r.company_id=? AND r.term_end>? AND r.term_end<=? AND (? OR w.owner_id=?)';
         $params = [$company,$first,$end,(int)$actor->has($company,'manager'),$actor->userId];
-        $rows = $this->db->rows('SELECT r.*,w.owner_id AS owner_id'.$where.' AND r.id<? ORDER BY r.id DESC LIMIT 51',[...$params,$before]);
+        $fields = 'SELECT r.*,w.owner_id AS owner_id';
+        if ($workbench) {
+            $fields .= ',(SELECT a.name FROM accounts a WHERE a.company_id=r.company_id AND a.id=r.payer_id) AS payer_name,
+                (SELECT u.display_name FROM users u WHERE u.id=w.owner_id) AS owner_name';
+        }
+        $rows = $this->db->rows($fields.$where.' AND r.id<? ORDER BY r.id DESC LIMIT 51',[...$params,$before]);
         $summary = $this->db->rows("SELECT currency,COUNT(*) cases,SUM(state='renewed') renewed,SUM(state='lost') lost,
             SUM(IF(state IN ('open','working'),forecast_minor,0)) forecast_minor,SUM(signed_minor) signed_minor".$where.' GROUP BY currency ORDER BY currency',$params);
         foreach ($summary as &$s) {
@@ -111,5 +116,34 @@ final class SubscriptionRenewals
             $s['win_rate_bps'] = $closed ? intdiv((int)$s['renewed']*10000,$closed) : null;
         }
         return ['month'=>$month,'items'=>array_slice($rows,0,50),'summary'=>$summary,'next_before'=>count($rows)>50 ? $rows[49]['id'] : null];
+    }
+
+    public function workbenchCase(Access $actor, int $company, int $id, int $subscriptionBefore): array
+    {
+        $actor->allow($company, 'manager', 'success');
+        $case = $this->db->row(
+            'SELECT r.*,a.name AS payer_name,c.reference_no,u.display_name AS owner_name
+             FROM subscription_renewals r JOIN success_assignments w ON w.company_id=r.company_id AND w.agreement_id=r.agreement_id
+             JOIN accounts a ON a.company_id=r.company_id AND a.id=r.payer_id
+             JOIN agreements c ON c.company_id=r.company_id AND c.id=r.agreement_id
+             JOIN users u ON u.id=w.owner_id
+             WHERE r.company_id=? AND r.id=? AND (? OR w.owner_id=?)',
+            [$company, $id, (int) $actor->has($company, 'manager'), $actor->userId],
+        ) ?? throw new BusinessError('未找到续约案件。', 404);
+
+        $agreement = $case['agreement_id'];
+        $case['health'] = (new HealthSnapshots($this->db))->list($actor, $company, null, null, $agreement)['items'][0] ?? null;
+        $case['outreach'] = $this->db->row(
+            "SELECT o.id,o.renewal_id,o.channel,o.state,o.updated_at,o.provider_reference
+             FROM renewals r JOIN outreach_jobs o ON o.company_id=r.company_id AND o.renewal_id=r.id
+             JOIN success_assignments w ON w.company_id=r.company_id AND w.agreement_id=r.agreement_id
+             WHERE r.company_id=? AND r.agreement_id=? AND (? OR w.owner_id=?) AND o.state IN ('delivered','replayed')
+             ORDER BY (o.state='delivered') DESC,o.updated_at DESC,o.id DESC LIMIT 1",
+            [$company, $agreement, (int) $actor->has($company, 'manager'), $actor->userId],
+        );
+        $case['subscriptions'] = (new Subscriptions($this->db))->register(
+            $actor, $company, $subscriptionBefore, $agreement, $case['term_end'],
+        );
+        return $case;
     }
 }

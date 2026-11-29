@@ -35,6 +35,7 @@ $title = $section[0] ?? ($view === 'settings' ? '组织与权限' : '工作台')
         </section>
     </main>
 <?php else: ?>
+    <a class="skip-link" href="#workspace">跳至正文</a>
     <div class="shell">
         <aside class="rail">
             <a class="brand" href="<?= e(url(['company' => $chosen])) ?>"><span class="brand-mark" aria-hidden="true">C</span><span>Customer Suite</span></a>
@@ -58,7 +59,7 @@ $title = $section[0] ?? ($view === 'settings' ? '组织与权限' : '工作台')
                 <?php endforeach; ?>
             </nav>
         </aside>
-        <main class="workspace">
+        <main class="workspace" id="workspace" tabindex="-1">
             <header class="topbar">
                 <span><?= e($company['name'] ?? '系统管理') ?></span>
                 <div class="session"><span><?= e($viewer['display_name'] ?? '') ?></span>
@@ -73,7 +74,8 @@ $title = $section[0] ?? ($view === 'settings' ? '组织与权限' : '工作台')
                 </div>
                 <?php if ($error): ?><p role="alert" class="notice error"><?= e($error) ?></p><?php endif; ?>
                 <?php if ($receipt): ?>
-                    <p role="status" class="notice">操作<?= $receipt['replayed'] ? '已按原回执返回' : '已保存' ?>
+                    <p role="status" class="notice"><?= ($receipt['action'] ?? null) === 'subscription.preview'
+                        ? '试算已完成，订阅及账单维持原版本。' : ($receipt['replayed'] ? '操作已按原回执返回' : '操作已保存') ?>
                         <?php if (isset($receipt['result']['id'])): ?> · 记录 #<?= e($receipt['result']['id']) ?><?php endif; ?>
                         <?php if (isset($receipt['result']['version'])): ?> · v<?= e($receipt['result']['version']) ?><?php endif; ?>
                         <?php if ($view === 'tickets' && isset($receipt['result']['count'])): ?> · 已升级 <?= e($receipt['result']['count']) ?> 条<?php endif; ?>
@@ -81,6 +83,8 @@ $title = $section[0] ?? ($view === 'settings' ? '组织与权限' : '工作台')
                             <a href="<?= e(url(['company' => $chosen, 'view' => 'tickets', 'id' => $receipt['result']['id']])) ?>">查看工单</a>
                         <?php elseif ($view === 'renewals' && isset($receipt['result']['created_count'])): ?>
                             · 建立 <?= e($receipt['result']['created_count']) ?> 条续约<?= $receipt['result']['more'] ? ' · 还有待扫描合同' : '' ?>
+                        <?php elseif ($view === 'retention' && isset($receipt['result']['created'])): ?>
+                            · 建立 <?= e($receipt['result']['created']) ?> 条续约案件<?= $receipt['result']['more'] ? ' · 还有待扫描订阅' : '' ?>
                         <?php endif; ?></p>
                 <?php endif; ?>
                 <?php if ($view === 'home'): ?>

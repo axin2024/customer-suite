@@ -4,10 +4,10 @@ $base = ['company'=>$chosen,'view'=>'subscriptions'];
 if (!isset($query['id'])):
 ?>
 <section class="panel table-panel"><h2>合同订阅</h2>
-<table><thead><tr><th>订阅</th><th>付款主体</th><th>服务对象</th><th>席位</th><th>到期日（不含）</th></tr></thead><tbody>
+<div class="table-scroll" tabindex="0" aria-label="合同订阅"><table><thead><tr><th scope="col">订阅</th><th scope="col">付款主体</th><th scope="col">服务对象</th><th scope="col">席位</th><th scope="col">到期日（不含）</th></tr></thead><tbody>
 <?php foreach ($result['items'] as $item): ?><tr><td><a href="<?= e(url($base+['id'=>$item['subscription_id']])) ?>">#<?= e($item['subscription_id']) ?></a></td>
 <td><?= e($item['payer']) ?></td><td><?= e($item['beneficiary']) ?></td><td><?= e($item['seats']) ?></td><td><?= e($item['term_end']) ?></td></tr><?php endforeach; ?>
-</tbody></table><?php if (!$result['items']): ?><p>当前没有可查看的订阅。</p><?php endif; ?>
+</tbody></table></div><?php if (!$result['items']): ?><p>当前没有可查看的订阅。</p><?php endif; ?>
 <?php if ($result['next_before']): ?><a href="<?= e(url($base+['before'=>$result['next_before']])) ?>">下一页</a><?php endif; ?></section>
 <?php
 if ($actor->has($chosen,'manager','finance')) {
@@ -40,18 +40,26 @@ if ($actor->has($chosen,'manager','sales')) {
     });
 }
 endif;
-if (isset($query['id'])): $base['id'] = $result['subscription_id'];
+if (isset($query['id'])):
+    $base['id'] = $result['subscription_id'];
+    if (isset($result['renewal_back'])):
+        $back = $result['renewal_back'];
+        $base += ['renewal_case' => $back['id'], 'month' => $back['month']];
+        if (isset($back['before'])) { $base['renewal_before'] = $back['before']; }
+        if (isset($back['related_before'])) { $base['related_before'] = $back['related_before']; }
 ?>
+<a class="pager" href="<?= e(url($back)) ?>">← 返回续约 #<?= e($back['id']) ?></a>
+<?php endif; ?>
 <section class="panel table-panel"><h2><?= e($result['name']) ?> · #<?= e($result['subscription_id']) ?></h2>
 <p><?= e($result['payer']) ?> 付款 · <?= e($result['beneficiary']) ?> 使用 · <?= e($result['seats']) ?> 席位</p>
 <p><?= e($result['term_start']) ?> 至 <?= e($result['term_end']) ?>（截止日不含） · <?= e($result['billing_timezone']) ?> · 权益版本 <?= e($result['entitlement_rev']) ?></p>
 <form method="get"><?php foreach ($base as $key=>$value): ?><input type="hidden" name="<?= e($key) ?>" value="<?= e($value) ?>"><?php endforeach; ?>
 <label>权益日期 <input type="date" name="date" required value="<?= e($result['date']) ?>"></label><button>查询权益</button></form>
 <p><?= e(['scheduled'=>'待开通','expired'=>'到期','active'=>'有效','trial'=>'试用','cancelled'=>'已取消'][$result['state']]) ?> · 月费 <?= e(CustomerSuite\Money::format($result['monthly_minor'],$result['currency'])) ?> <?= e($result['currency']) ?> · 本月固定费预计 <?= e(CustomerSuite\Money::format($result['fixed_forecast_minor'],$result['currency'])) ?></p>
-<table><thead><tr><th>计量项</th><th>每期配额</th><th>当期已用</th><th>剩余额度</th><th>超量单价</th></tr></thead><tbody>
+<div class="table-scroll" tabindex="0" aria-label="当期权益"><table><thead><tr><th scope="col">计量项</th><th scope="col">每期配额</th><th scope="col">当期已用</th><th scope="col">剩余额度</th><th scope="col">超量单价</th></tr></thead><tbody>
 <?php foreach ($result['metrics'] as $metric): ?><tr><td><?= e($metric['metric']) ?></td><td><?= e($metric['included_units']) ?></td>
 <td><?= e($metric['used_units']) ?></td><td><?= e($metric['balance_units']) ?></td><td><?= e(CustomerSuite\Money::format($metric['overage_minor'],$result['currency'])) ?></td></tr><?php endforeach; ?>
-</tbody></table></section>
+</tbody></table></div></section>
 <?php
 require __DIR__.'/subscription-billing.php';
 if ($result['paid_from'] === null && $actor->has($chosen,'manager','sales')) {
@@ -66,11 +74,11 @@ if (isset($result['attempts'])): ?>
 <section class="panel table-panel"><h2>计量接收记录</h2>
 <?php foreach (['conflict'=>'待核查差异','accepted'=>'已入账','duplicate'=>'重复投递'] as $key=>$label): ?>
 <a href="<?= e(url($base+['disposition'=>$key,'date'=>$result['date']])) ?>"><?= e($label) ?></a><?php endforeach; ?>
-<table><thead><tr><th>处理号</th><th>用量号</th><th>请求号</th><th>输入</th></tr></thead><tbody>
+<div class="table-scroll" tabindex="0" aria-label="计量接收记录"><table><thead><tr><th scope="col">处理号</th><th scope="col">用量号</th><th scope="col">请求号</th><th scope="col">输入</th></tr></thead><tbody>
 <?php foreach ($result['attempts'] as $attempt): ?><tr><td><?= e($attempt['id']) ?></td><td><?= e($attempt['usage_id']) ?></td><td><?= e($attempt['request_key']) ?></td><td><?= e($attempt['payload']) ?>
 <?php if ($attempt['reviewer_id']!==null): ?> · 核查结论 <?= e($attempt['reason']) ?>
 <?php elseif ($attempt['disposition']==='conflict' && $actor->has($chosen,'manager','meter')):
     formPanel('处理差异',$csrf,'usage.review','确认保留原始用量',static fn()=>field('reason','核查结论'),['id'=>$result['subscription_id'],'attempt_id'=>$attempt['id']]);
 endif; ?></td></tr><?php endforeach; ?>
-</tbody></table><?php if (count($result['attempts'])===50): ?><a href="<?= e(url($base+['disposition'=>$query['disposition']??'conflict','before'=>end($result['attempts'])['id'],'date'=>$result['date']])) ?>">更早记录</a><?php endif; ?></section>
+</tbody></table></div><?php if (count($result['attempts'])===50): ?><a href="<?= e(url($base+['disposition'=>$query['disposition']??'conflict','before'=>end($result['attempts'])['id'],'date'=>$result['date']])) ?>">更早记录</a><?php endif; ?></section>
 <?php endif; endif; ?>

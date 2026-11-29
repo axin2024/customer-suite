@@ -142,16 +142,16 @@ final class Subscriptions
         return $this->visible($actor,$company,$id,null,false) !== [];
     }
 
-    public function register(Access $actor, int $company, int $before): array
+    public function register(Access $actor, int $company, int $before, ?int $agreement = null, ?string $termEnd = null): array
     {
-        $rows = $this->visible($actor,$company,null,$before);
+        $rows = $this->visible($actor,$company,null,$before,true,$agreement,$termEnd);
         $more = count($rows) > 50;
         $items = array_slice($rows,0,50);
         return ['items'=>array_map(fn(array $row): array => $this->receipt($row)+['payer'=>$row['payer'],'beneficiary'=>$row['beneficiary']],$items),
             'next_before'=>$more ? end($items)['id'] : null];
     }
 
-    private function visible(Access $actor,int $company,?int $id,?int $before,bool $meterAccess = true): array
+    private function visible(Access $actor,int $company,?int $id,?int $before,bool $meterAccess = true,?int $agreement = null,?string $termEnd = null): array
     {
         $actor->company($company);
         $sql = 'SELECT s.*,p.name payer,b.name beneficiary FROM subscriptions s JOIN agreements a ON a.company_id=s.company_id AND a.id=s.agreement_id
@@ -162,6 +162,10 @@ final class Subscriptions
             OR (m.role=\'service\' AND EXISTS (SELECT 1 FROM service_contract_grants g WHERE g.company_id=s.company_id AND g.agreement_id=a.id AND g.user_id=m.user_id))
             OR (m.role=\'subscriber\' AND EXISTS (SELECT 1 FROM subscription_viewers v WHERE v.company_id=s.company_id AND v.subscription_id=s.id AND v.user_id=m.user_id)))))';
         $params = [$company,(int)$actor->user()['is_admin'],$actor->userId,(int)$meterAccess];
+        if ($agreement !== null) {
+            $sql .= ' AND s.agreement_id=? AND s.term_end=?';
+            array_push($params, $agreement, $termEnd);
+        }
         return $id !== null ? $this->db->rows($sql.' AND s.id=?',[...$params,$id])
             : $this->db->rows($sql.' AND s.id<? ORDER BY s.id DESC LIMIT 51',[...$params,$before]);
     }

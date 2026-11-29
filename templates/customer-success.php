@@ -88,7 +88,7 @@ $renewalRows = static function (array $rows) use ($state, $renewalLink): void {
         <?php endforeach; ?>
         <?php if (isset($result['snapshot'])): ?>
             <?php $selected = $result['snapshot']; ?>
-            <h3>快照 #<?= e($selected['id']) ?> · 评分模型 v<?= e($selected['model_version']) ?> · <?= e($selected['captured_by_name']) ?></h3>
+            <h3 id="health-snapshot">快照 #<?= e($selected['id']) ?> · 评分模型 v<?= e($selected['model_version']) ?> · <?= e($selected['captured_by_name']) ?></h3>
             <ul>
                 <?php foreach ($selected['signals'] as $signal): ?>
                     <?php $summary = match ($signal['kind']) {

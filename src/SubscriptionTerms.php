@@ -99,14 +99,49 @@ final class SubscriptionTerms
             $version = $sub['version']+1;
             $result = ['subscription_id'=>$sub['id'],'amendment_rev'=>$version,'effective_on'=>$day,'kind'=>$kind,'currency'=>$rate['currency'],
                 'before_minor'=>$before,'after_minor'=>$after,'proration_minor'=>$after-$before];
-            if (!$preview) {
-                $result['amendment_id'] = $this->db->insert('INSERT INTO subscription_amendments (company_id,subscription_id,revision,effective_on,kind,plan_id,
-                    entitlement_rev,before_minor,after_minor,proration_minor,reason,actor_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-                    [$company,$sub['id'],$version,$day,$kind,$rate['plan_id'],$rate['entitlement_rev'],$before,$after,$after-$before,$reason,$actor->userId]);
-                $this->db->run('UPDATE subscriptions SET version=? WHERE company_id=? AND id=?',[$version,$company,$sub['id']]);
-                (new Audit($this->db))->record($actor,$company,'subscription',$sub['id'],$version,'subscription.amend',$result+['reason'=>$reason]);
+            if ($preview) {
+                $updatedTimeline = [...$timeline, $entry];
+                $requestPeriod = substr($requested, 0, 7);
+                $nextPeriod = substr(self::month($requestPeriod)[1], 0, 7);
+                $statements = $this->db->row("SELECT MAX(billing_period) AS latest,
+                    MAX(billing_period=?) AS request_locked, MAX(billing_period=?) AS next_locked
+                    FROM subscription_statements WHERE company_id=? AND subscription_id=? AND state='locked'",
+                    [$requestPeriod, $nextPeriod, $company, $sub['id']]);
+                $periods = [];
+                foreach ([$requestPeriod => $statements['request_locked'], $nextPeriod => $statements['next_locked']] as $month => $locked) {
+                    $periods[] = [
+                        'period' => $month,
+                        'before_minor' => self::fixedFee($sub, $timeline, $month),
+                        'after_minor' => self::fixedFee($sub, $updatedTimeline, $month),
+                        'posts_to' => $locked ? substr(self::month($statements['latest'])[1], 0, 7)
+                            : ($statements['latest'] !== null && $month < $statements['latest'] ? null : $month),
+                    ];
+                }
+                $priorQuota = $this->quotas($company, self::onDay($timeline, $day));
+                $newQuota = $kind === 'cancel' ? [] : array_column($rate['metrics'], 'included_units', 'metric');
+                $benefits = [];
+                foreach (array_unique([...array_keys($priorQuota), ...array_keys($newQuota)]) as $metric) {
+                    $benefits[] = ['metric' => $metric, 'before' => $priorQuota[$metric] ?? 0, 'after' => $newQuota[$metric] ?? 0];
+                }
+                return $result + [
+                    'requested_on' => $requested,
+                    'periods' => $periods,
+                    'benefits' => $benefits,
+                ];
             }
+            $result['amendment_id'] = $this->db->insert('INSERT INTO subscription_amendments (company_id,subscription_id,revision,effective_on,kind,plan_id,
+                entitlement_rev,before_minor,after_minor,proration_minor,reason,actor_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+                [$company,$sub['id'],$version,$day,$kind,$rate['plan_id'],$rate['entitlement_rev'],$before,$after,$after-$before,$reason,$actor->userId]);
+            $this->db->run('UPDATE subscriptions SET version=? WHERE company_id=? AND id=?',[$version,$company,$sub['id']]);
+            (new Audit($this->db))->record($actor,$company,'subscription',$sub['id'],$version,'subscription.amend',$result+['reason'=>$reason]);
             return $result;
         });
+    }
+
+    private function quotas(int $company, array $rate): array
+    {
+        return array_column($this->db->rows('SELECT metric,included_units FROM subscription_rate_metrics
+            WHERE company_id=? AND plan_id=? AND revision=? ORDER BY metric',
+            [$company, $rate['plan_id'], $rate['entitlement_rev']]), 'included_units', 'metric');
     }
 }
