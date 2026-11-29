@@ -166,8 +166,7 @@ final class Quotes
         $quote = $this->row($company, $id);
         $revisionNo ??= $quote['revision'];
         $revision = $this->revision($company, $id, $revisionNo);
-        $controls = $actor->has($company, 'manager') || ($actor->has($company, 'sales')
-            && (int) $quote['owner_id'] === $actor->userId && (int) $quote['account_owner_id'] === $actor->userId);
+        $controls = $this->canReadCommercialRecord($actor, $company, $quote);
         $reviewer = $actor->has($company, 'approver') && (
             ($quote['revision'] === $revisionNo && $quote['state'] === 'pending') || (int) $revision['decided_by'] === $actor->userId
         );
@@ -205,6 +204,27 @@ final class Quotes
         ) : [];
         $quote['timeline'] = $controls ? $this->audit->timeline($company, 'quote', $id, $after) : [];
         return $quote + $revision;
+    }
+
+    public function signedSnapshot(Access $actor, int $company, int $id, int $revision): ?array
+    {
+        if (!$actor->has($company, 'manager', 'sales')) {
+            return null;
+        }
+        $quote = $this->row($company, $id);
+        if (!$this->canReadCommercialRecord($actor, $company, $quote)) {
+            return null;
+        }
+        $snapshot = $this->revision($company, $id, $revision);
+        return ['id' => $id, 'company_id' => $company] + array_intersect_key($snapshot, array_flip([
+            'revision', 'currency', 'net_minor', 'expires_on', 'terms',
+        ]));
+    }
+
+    private function canReadCommercialRecord(Access $actor, int $company, array $quote): bool
+    {
+        return $actor->has($company, 'manager') || ($actor->has($company, 'sales')
+            && (int) $quote['owner_id'] === $actor->userId && (int) $quote['account_owner_id'] === $actor->userId);
     }
 
     private function sellerLock(Access $actor, int $company, int $id): array

@@ -62,10 +62,35 @@ $actingFor = ($reviewAssignment['can_act'] ?? false) ? ['delegation_version' => 
         }, $idVersion + $actingFor); ?>
     <?php endif; ?>
 <?php else: ?>
-    <section class="panel table-panel"><h2>合同第 <?= e($result['revision']) ?> 版</h2>
-        <p><?= e($result['terms']) ?></p>
-        <?php $rowsTable([$result], ['legal_registration_ref' => '登记号', 'decision' => '本版状态', 'starts_on' => '生效日期',
-            'based_on' => '依据版本', 'evidence_ref' => '签署凭据', 'change_reason' => '变更原因', 'decision_reason' => '复核依据']); ?>
+    <section class="panel table-panel" aria-label="报价与合同条款">
+        <div class="contract-comparison">
+            <?php if ($result['quote_snapshot'] !== null): $quote = $result['quote_snapshot']; ?>
+                <section class="contract-comparison-side" aria-labelledby="signed-quote-title">
+                    <h2 id="signed-quote-title">签约所用报价第 <?= e($quote['revision']) ?> 版</h2>
+                    <dl>
+                        <dt>报价金额</dt><dd><?= e($quote['currency'] . ' ' . Money::format($quote['net_minor'], $quote['currency'])) ?></dd>
+                        <dt>报价有效期</dt><dd><?= e($quote['expires_on']) ?>（UTC）</dd>
+                    </dl>
+                    <p class="contract-terms"><?= e($quote['terms']) ?></p>
+                    <a href="<?= e(url(['company' => $quote['company_id'], 'view' => 'quotes', 'id' => $quote['id'], 'revision' => $quote['revision']])) ?>">查看原报价版本</a>
+                </section>
+            <?php endif; ?>
+            <section class="contract-comparison-side" aria-labelledby="agreement-terms-title">
+                <h2 id="agreement-terms-title">合同第 <?= e($result['revision']) ?> 版</h2>
+                <dl>
+                    <dt>合同金额</dt><dd><?= e($result['currency'] . ' ' . Money::format($result['value_minor'], $result['currency'])) ?></dd>
+                    <dt>本版状态</dt><dd><?= e($stateNames[$result['decision']] ?? $result['decision']) ?></dd>
+                    <dt>生效区间</dt><dd><?= e($result['starts_on'] . ' 至 ' . $result['ends_on']) ?></dd>
+                    <dt>登记号</dt><dd><?= e($result['legal_registration_ref'] ?? '—') ?></dd>
+                    <dt>签署凭据</dt><dd><?= e($result['evidence_ref'] ?? '—') ?></dd>
+                    <dt>依据版本</dt><dd><?= e($result['based_on'] ?? '—') ?></dd>
+                    <?php foreach (['change_reason' => '变更原因', 'decision_reason' => '复核依据'] as $field => $label): ?>
+                        <?php if ($result[$field] !== null): ?><dt><?= e($label) ?></dt><dd><?= e($result[$field]) ?></dd><?php endif; ?>
+                    <?php endforeach; ?>
+                </dl>
+                <p class="contract-terms"><?= e($result['terms']) ?></p>
+            </section>
+        </div>
     </section>
     <?php if ($result['handover'] !== null): ?>
         <a class="pager" href="<?= e(url(['company' => $chosen, 'view' => 'handovers', 'id' => $result['handover']['id']])) ?>">查看该版本的交付工作单</a>

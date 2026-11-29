@@ -458,6 +458,23 @@ $delegatedReceipt = $peerClient->call('/api.php?resource=receipts&company=' . $a
 same($reviewLeadId, json_decode($delegatedReceipt['body'], true, flags: JSON_THROW_ON_ERROR)['result']['delegated_by'], 'HTTP receipt preserves the assigning reviewer.');
 same($reviewPeerId, $db->row('SELECT decided_by FROM agreement_versions WHERE company_id = ? AND agreement_id = ? AND revision = 2',
     [$a, $agreement['id']])['decided_by'], 'The approved revision records the real signer of the review.');
+$comparison = $client->call($contractPath)['body'];
+same(true, str_contains($comparison, '签约所用报价第 1 版') && str_contains($comparison, '第 2 版待复核条款') &&
+    str_contains($comparison, 'HTTP-REVIEW-2'), 'The current contract compares the original quote and signed supplement.');
+same(false, str_contains($peerClient->call($pendingPath)['body'], '查看原报价版本'), 'An approver alone does not see the sales snapshot link.');
+$historical = $client->call($contractPath . '&revision=1')['body'];
+same(true, str_contains($historical, 'EVIDENCE-' . $tag) && !str_contains($historical, '第 2 版待复核条款'),
+    'The original contract terms and signature are visible on the pinned revision.');
+if ($browserEvidence = getenv('CRM_TEST_CONTRACT_BROWSER_EVIDENCE')) {
+    $launch = proc_open(['node', __DIR__ . '/contract-comparison-browser.cjs', $browserEvidence],
+        [0 => ['pipe', 'r'], 1 => STDOUT, 2 => STDERR], $browserPipes, __DIR__, getenv() + [
+            'CRM_BROWSER_EMAIL' => $email, 'CRM_BROWSER_PASSWORD' => $password, 'CRM_BROWSER_CONTRACT_PATH' => $contractPath,
+            'CRM_BROWSER_QUOTE_ID' => (string) $quote['id'], 'CRM_BROWSER_SIGNING_REF' => 'EVIDENCE-' . $tag,
+        ]);
+    same(true, is_resource($launch), 'Chrome contract comparison proof launches.');
+    fclose($browserPipes[0]);
+    same(0, proc_close($launch), 'Contract and source quote preserve terms, identity and layout.');
+}
 
 $mergeTarget = $accounts->create($actor, $a, ['name' => '归并验收保留主体', 'registration_ref' => 'REG-' . $tag]);
 $mergeSource = $accounts->create($actor, $a, ['name' => '归并验收历史主体', 'registration_ref' => 'REG-' . $tag]);

@@ -154,6 +154,11 @@ same(900000, (int) $db->row('SELECT SUM(v.value_minor) AS allocated FROM agreeme
 $contractA = ['id' => $contracts[0]['id']];
 same([$contractA['id']], array_column($queries->read($aSales, $a, 'agreements', [])['items'], 'id'), 'Seller sees only its own legal company contract.');
 same(false, array_key_exists('quote_id', $queries->read($aSales, $a, 'agreements', $contractA)), 'Subsidiary seller has no access to group quotation reference.');
+same(null, $queries->read($aSales, $a, 'agreements', $contractA)['quote_snapshot'], 'Subsidiary seller cannot read group quote terms or amount.');
+$sourceSnapshot = $queries->read($manager, $a, 'agreements', $contractA)['quote_snapshot'];
+same([$hq, 2, 900000, '第二版集团部署条款'],
+    [$sourceSnapshot['company_id'], $sourceSnapshot['revision'], $sourceSnapshot['net_minor'], $sourceSnapshot['terms']],
+    'The manager sees the approved original quote revision, not the first draft.');
 rejects(404, fn () => $queries->read($aSales, $a, 'agreements', ['id' => $contracts[1]['id']]), 'Sibling contract cannot be read using current company.');
 rejects(404, fn () => $queries->read($reviewer, $a, 'agreements', $contractA), 'An unrelated approved original is hidden from the approver.');
 $original = $db->row('SELECT * FROM agreement_versions WHERE company_id = ? AND agreement_id = ? AND revision = 1', [$a, $contractA['id']]);
@@ -162,6 +167,7 @@ $amendment = $contractA + ['version' => 1, 'amount' => '3168.25', 'starts_on' =>
 same('pending', $write($aSales, $a, 'agreement.propose', $amendment)['decision'], 'Seller can submit a scoped supplementary agreement.');
 same(1, $queries->read($aSales, $a, 'agreements', $contractA)['revision'], 'Pending amendment does not replace active terms.');
 same(316825, $queries->read($reviewer, $a, 'agreements', [])['items'][0]['value_minor'], 'Approver worklist shows proposed value.');
+same(null, $queries->read($reviewer, $a, 'agreements', $contractA)['quote_snapshot'], 'Amendment review grants no access to the originating quote.');
 $amendDecision = $contractA + ['version' => 2, 'decision' => 'signed', 'reason' => '核对纸质复核签章', 'evidence_ref' => '纸质补充协议-A2'];
 $identity->membership($admin, $a, $aSales->userId, 'approver', true);
 rejects(403, fn () => $write($aSales, $a, 'agreement.decide', $amendDecision), 'Amendment preparer cannot countersign own record even with approver role.');
@@ -175,6 +181,8 @@ same(2, $delegatedSign['active_revision'], 'Signed amendment is now active.');
 same($manager->userId, $delegatedSign['delegated_by'], 'Amendment decision records the assigning manager.');
 same($original, $db->row('SELECT * FROM agreement_versions WHERE company_id = ? AND agreement_id = ? AND revision = 1', [$a, $contractA['id']]), 'Original signing revision and evidence remain byte-identical.');
 same(316825, $queries->read($aSales, $a, 'agreements', $contractA)['value_minor'], 'Current contract exposes approved amended conditions.');
+same($sourceSnapshot, $queries->read($manager, $a, 'agreements', $contractA + ['revision' => 2])['quote_snapshot'],
+    'The supplement still refers to the exact quote signed originally.');
 same('fulfilling', $write($aSales, $a, 'agreement.move', $contractA + ['version' => 3, 'state' => 'fulfilling', 'reason' => '签署后通知交付'])['state'], 'Contract moves into delivery.');
 $target = $accounts->create($manager, $a, ['name' => '甲公司当前主档', 'registration_ref' => 'NH-A', 'owner_id' => $aSales->userId] + $parentLink);
 $accounts->merge($manager, $a, $target['id'], 1, $aAccount['id'], 1);

@@ -177,6 +177,9 @@ final class Agreements
         if ((int) $contract['source_company_id'] !== $company && !$actor->has($contract['source_company_id'], 'manager')) {
             unset($contract['source_company_id'], $contract['quote_id'], $contract['quote_revision']);
         }
+        $contract['quote_snapshot'] = $full && isset($contract['quote_id']) ? (new Quotes($this->db))->signedSnapshot(
+            $actor, $contract['source_company_id'], $contract['quote_id'], $contract['quote_revision'],
+        ) : null;
         $contract['can_change'] = $full;
         $contract['can_review'] = ($manager || $approval) && (int) $latest['prepared_by'] !== $actor->userId
             && $latest['decision'] === 'pending' && $contract['state'] !== 'ended';
