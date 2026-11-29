@@ -226,17 +226,19 @@ $ops->execute($actor, $a, 'handover.confirm', 'sales-scope-' . $tag, $work + ['v
 $ops->execute($delivery, $a, 'handover.confirm', 'delivery-scope-' . $tag, $work + ['version' => 2, 'side' => 'delivery']);
 $milestone = $ops->execute($delivery, $a, 'handover.milestone.add', 'add-milestone-' . $tag,
     $work + ['version' => 3, 'title' => '客户资料交接', 'due_on' => $tomorrow])['result'];
-$ops->execute($delivery, $a, 'handover.milestone.complete', 'complete-milestone-' . $tag,
-    $work + ['version' => 4, 'milestone_id' => $milestone['milestone_id']]);
 $deliveryClient = new WorkbenchClient($base);
 $deliveryClient->login($deliveryEmail, $password);
 $handoverPath = '/?company=' . $a . '&view=handovers&id=' . $work['id'];
+$handoverVersion = $milestone['version'];
+require __DIR__ . '/handover-schedule-http.php';
+$completed = $ops->execute($delivery, $a, 'handover.milestone.complete', 'complete-milestone-' . $tag,
+    $work + ['version' => $handoverVersion, 'milestone_id' => $milestone['milestone_id']])['result'];
 same(true, str_contains($deliveryClient->call($handoverPath)['body'], 'enctype="multipart/form-data"'), 'Assigned implementer sees real attachment form.');
 $confirmationAt = (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.u\Z');
 $fileBytes = "Sample signed handover receipt.\r\n";
 $uploaded = $deliveryClient->upload($handoverPath, [
     'action' => 'handover.accept', 'csrf' => $deliveryClient->csrf, 'request_key' => 'accept-upload-' . $tag,
-    'data[id]' => $work['id'], 'data[version]' => 5, 'data[agreement_revision]' => 1, 'data[contact_id]' => $contact['id'],
+    'data[id]' => $work['id'], 'data[version]' => $completed['version'], 'data[agreement_revision]' => 1, 'data[contact_id]' => $contact['id'],
     'data[confirmed_at]' => $confirmationAt, 'data[evidence_reference]' => 'CUSTOMER-HTTP-ACCEPT',
 ], 'signed-handover.txt', $fileBytes);
 same(303, $uploaded['code'], 'Multipart browser upload preserves the signed handover evidence.');

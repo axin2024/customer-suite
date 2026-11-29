@@ -5,8 +5,12 @@ declare(strict_types=1);
 $scope = $result['scope'];
 $confirmations = $result['confirmations'];
 $canPlan = $result['can_deliver'] && $result['state'] === 'executing' && isset($confirmations['delivery']);
-$unfinished = array_filter($result['milestones'], static fn (array $item): bool => $item['state'] !== 'completed');
+$milestones = $result['milestones'];
+usort($milestones, static fn (array $first, array $second): int => [$first['due_on'], $first['id']] <=> [$second['due_on'], $second['id']]);
+$unfinished = array_filter($milestones, static fn (array $item): bool => $item['state'] !== 'completed');
 $openIssues = array_filter($result['issues'], static fn (array $item): bool => $item['resolved_at'] === null);
+$latestDelays = array_column($result['delays'], 'id', 'milestone_id');
+$milestoneTitles = array_column($milestones, 'title', 'id');
 ?>
 <section class="panel table-panel"><h2>第 <?= e($scope['revision']) ?> 版交付范围</h2>
     <p><?= e($scope['scope_summary']) ?></p>
@@ -33,8 +37,21 @@ $openIssues = array_filter($result['issues'], static fn (array $item): bool => $
         }, $idVersion); ?>
     <?php endif; ?>
 <?php endif; ?>
-<section class="panel table-panel"><h2>交付里程碑</h2>
-    <?php $rowsTable($result['milestones'], ['id' => '编号', 'title' => '里程碑', 'due_on' => '计划完成日', 'state' => '状态', 'completed_at' => '完成时间（UTC）']); ?>
+<section class="panel table-panel" aria-labelledby="handover-milestones"><h2 id="handover-milestones">交付里程碑</h2>
+    <?php if ($milestones === []): ?><p class="empty">暂无记录</p><?php else: ?>
+        <ol class="handover-milestones">
+            <?php foreach ($milestones as $milestone): ?>
+                <li>
+                    <strong><?= e($milestone['title']) ?> <small>#<?= e($milestone['id']) ?></small></strong>
+                    <span>承诺日期 <time datetime="<?= e($milestone['due_on']) ?>"><?= e($milestone['due_on']) ?></time> · <?= e($stateNames[$milestone['state']]) ?></span>
+                    <?php if ($milestone['completed_at'] !== null): ?><span>完成时间（UTC） <?= e($milestone['completed_at']) ?></span><?php endif; ?>
+                    <?php if (isset($latestDelays[$milestone['id']])): ?>
+                        <a href="#handover-delay-<?= e($latestDelays[$milestone['id']]) ?>">查看 <?= e($milestone['title']) ?> 的最近延期</a>
+                    <?php endif; ?>
+                </li>
+            <?php endforeach; ?>
+        </ol>
+    <?php endif; ?>
 </section>
 <?php if ($canPlan): ?>
     <?php formPanel('新增里程碑', $csrf, 'handover.milestone.add', '保存里程碑', static function (): void {
@@ -55,8 +72,19 @@ $openIssues = array_filter($result['issues'], static fn (array $item): bool => $
     <?php endif; ?>
 <?php endif; ?>
 <?php if ($result['delays']): ?>
-    <section class="panel table-panel"><h2>延期影响</h2>
-        <?php $rowsTable($result['delays'], ['milestone_id' => '里程碑编号', 'old_due_on' => '原完成日', 'new_due_on' => '新完成日', 'impact' => '影响', 'created_at' => '记录时间（UTC）']); ?>
+    <section class="panel table-panel" aria-labelledby="handover-delays"><h2 id="handover-delays">延期影响</h2>
+        <?php foreach ($result['delays'] as $delay): ?>
+            <article class="handover-delay" id="handover-delay-<?= e($delay['id']) ?>" tabindex="-1" aria-labelledby="handover-delay-heading-<?= e($delay['id']) ?>">
+                <h3 id="handover-delay-heading-<?= e($delay['id']) ?>"><?= e($milestoneTitles[$delay['milestone_id']] ?? '里程碑 #' . $delay['milestone_id']) ?> · 延期 #<?= e($delay['id']) ?></h3>
+                <p>原承诺日期 <?= e($delay['old_due_on']) ?> · 新承诺日期 <?= e($delay['new_due_on']) ?></p>
+                <p><?= e($delay['impact']) ?></p>
+                <p>记录时间（UTC） <?= e($delay['created_at']) ?></p>
+                <?php foreach ($result['delay_issues'][$delay['id']] ?? [] as $issue): ?>
+                    <p><strong><?= $issue['resolved_at'] === null ? '待确认' : '已确认' ?> #<?= e($issue['id']) ?></strong> <?= e($issue['title']) ?></p>
+                    <?php if ($issue['resolved_at'] !== null): ?><p>处理结果 <?= e($issue['resolution']) ?></p><?php endif; ?>
+                <?php endforeach; ?>
+            </article>
+        <?php endforeach; ?>
     </section>
 <?php endif; ?>
 <section class="panel table-panel"><h2>待确认事项</h2>

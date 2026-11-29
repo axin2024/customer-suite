@@ -146,6 +146,9 @@ try {
             } else {
                 $result = (new Queries($db))->read($actor, $chosen, $view, $query);
             }
+            if ($view === 'handovers' && isset($result['delays'])) {
+                $result['delay_issues'] = (new CustomerSuite\DeliveryMilestones($db))->issuesForDelays($chosen, $result['id'], $result['delays']);
+            }
             if ($view === 'subscriptions' && isset($query['id'], $query['renewal_case'], $links['retention'])) {
                 $month = Input::text($query['month'] ?? gmdate('Y-m'), '最后服务月', 7);
                 SubscriptionTerms::month($month);

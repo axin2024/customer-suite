@@ -34,6 +34,21 @@ final class DeliveryMilestones
         ];
     }
 
+    public function issuesForDelays(int $company, int $handover, array $delays): array
+    {
+        if ($delays === []) {
+            return [];
+        }
+        $placeholders = implode(',', array_fill(0, count($delays), '?'));
+        $grouped = [];
+        foreach ($this->db->rows("SELECT id,delay_id,title,resolution,resolved_at FROM delivery_issues
+            WHERE company_id = ? AND handover_id = ? AND delay_id IN ($placeholders) ORDER BY id",
+            [$company, $handover, ...array_column($delays, 'id')]) as $issue) {
+            $grouped[$issue['delay_id']][] = $issue;
+        }
+        return $grouped;
+    }
+
     public function assertReady(int $company, int $handover): void
     {
         $counts = $this->db->row("SELECT COUNT(*) AS total,COUNT(IF(state <> 'completed',1,NULL)) AS open FROM delivery_milestones

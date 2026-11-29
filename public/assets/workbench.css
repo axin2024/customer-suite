@@ -82,6 +82,13 @@ summary { font-weight: 700; cursor: pointer; }
 .queue-filter, .lead-filters { align-items: end; }
 .queue-filter input { width: 160px; }
 .lead-filters input { width: min(100%, 14rem); }
+.handover-milestones { margin: 0; padding: 0; list-style: none; }
+.handover-milestones li, .handover-delay { overflow-wrap: anywhere; padding: 9px 0; border-top: 1px solid var(--line); }
+.handover-milestones li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
+.handover-milestones small { color: var(--muted); font-weight: 400; }
+.handover-delay { padding-inline: 8px; scroll-margin-block: 12px; }
+.handover-delay h3 { font-size: 1rem; margin: 0 0 4px; }
+.handover-delay:target { background: var(--selection); }
 .pager { display: inline-block; margin: 0 0 10px; }
 .ticket-overview { position: sticky; top: 0; z-index: 1; max-height: min(42vh, 320px); overflow: auto; overflow-wrap: anywhere; }
 html:has(.ticket-overview) { scroll-padding-block-start: min(42vh, 320px); }
