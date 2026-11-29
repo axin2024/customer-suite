@@ -105,8 +105,11 @@ $rowsTable = static function (array $rows, array $providedColumns, ?string $link
     <?php endif; ?>
 <?php else: ?>
     <a class="pager" href="<?= e(url($baseLink)) ?>">← 返回列表</a>
+    <?php if ($view === 'tickets'): ?>
+        <?php require __DIR__ . '/ticket-clocks.php'; ?>
+    <?php endif; ?>
     <section class="panel table-panel">
-        <h2><?= e($result['name'] ?? $result['title'] ?? $result['label'] ?? $result['reference_no']) ?></h2>
+        <h2><?= e($view === 'tickets' ? '工单信息' : ($result['name'] ?? $result['title'] ?? $result['label'] ?? $result['reference_no'])) ?></h2>
         <?php $rowsTable([$result], $columns); ?>
     </section>
     <?php if ($view === 'accounts'): ?>

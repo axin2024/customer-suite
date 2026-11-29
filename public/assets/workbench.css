@@ -82,6 +82,16 @@ summary { font-weight: 700; cursor: pointer; }
 .queue-filter { align-items: end; }
 .queue-filter input { width: 160px; }
 .pager { display: inline-block; margin: 0 0 10px; }
+.ticket-overview { position: sticky; top: 0; z-index: 1; max-height: min(42vh, 320px); overflow: auto; overflow-wrap: anywhere; }
+html:has(.ticket-overview) { scroll-padding-block-start: min(42vh, 320px); }
+.ticket-overview h2, .ticket-overview h3 { margin: 0 0 6px; }
+.ticket-overview h3 { font-size: .92rem; }
+.ticket-clocks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 6px; }
+.ticket-clock { margin: 0; padding: 6px 9px; background: var(--selection); border-radius: 6px; font-variant-numeric: tabular-nums; }
+.ticket-clock dt, .ticket-clock-state { font-weight: 700; }
+.ticket-clock dd { margin: 0; }
+.ticket-clock[data-state="paused"], .ticket-overview .ticket-clock-pause { color: #63451b; background: #fff2da; }
+.ticket-overview .ticket-clock-pause { margin-block: 6px; padding: 5px 9px; border-radius: 6px; }
 .login { min-height: 100vh; display: grid; place-items: center; padding: 20px; background: linear-gradient(145deg,#eeebfa 0%,var(--canvas) 65%); }
 .login-card { width: min(430px,100%); background: #fff; padding: clamp(22px,5vw,42px); border: 1px solid var(--line); border-radius: 13px; box-shadow: 0 12px 38px #183d3612; }
 .login-card h1 { margin: 24px 0 16px; font-size: 1.55rem; }

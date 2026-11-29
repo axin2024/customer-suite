@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-$clockLabels = ['response' => '首次响应', 'resolution' => '解决'];
 $actions = match ($result['state']) {
     'open' => ['wait' => '等待客户'],
     'waiting' => ['resume' => '恢复处理'],
@@ -21,18 +20,6 @@ if (in_array($result['state'], ['open', 'waiting'], true)) {
         <?php $rowsTable([$result['source']], ['source' => '来源', 'external_id' => '来源编号']); ?>
     <?php endif; ?>
 </section>
-<?php if ($result['calendar'] !== null): ?>
-    <section class="panel table-panel"><h2>服务时钟</h2>
-        <p><?= e($result['calendar']['timezone']) ?> · 日历第 <?= e($result['calendar']['revision']) ?> 版 · 规则第 <?= e($result['policy_revision']) ?> 版</p>
-        <?php if ($result['pause_reason'] !== null): ?><p>暂停依据 · <?= e($result['pause_reason']) ?></p><?php endif; ?>
-        <?php $clockRows = []; foreach ($result['clocks'] as $kind => $clock) { $clockRows[] = ['clock' => $clockLabels[$kind]] + $clock; } ?>
-        <?php $rowsTable($clockRows, ['clock' => '时钟', 'state' => '状态', 'target_minutes' => '约定分钟', 'elapsed_minutes' => '已用分钟',
-            'remaining_minutes' => '剩余分钟', 'deadline_at' => '时限（UTC）']); ?>
-        <?php if ($result['escalation'] !== null): ?>
-            <p>已升级 · <?= e($clockLabels[$result['escalation']['clock_kind']]) ?>超时 · <?= e($result['escalation']['detected_at']) ?> UTC</p>
-        <?php endif; ?>
-    </section>
-<?php endif; ?>
 <?php if ($result['state'] === 'review' && $manager): ?>
     <?php formPanel('复核服务资格', $csrf, 'ticket.review', '保存复核结论', static function (): void {
         selectField('decision', '复核决定', ['recheck' => '重查当前合同和配置', 'close' => '关闭并保留来单']);

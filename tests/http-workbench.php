@@ -175,6 +175,7 @@ same(404, $client->call('/export.php?company=' . $b . '&account=' . $sisterAccou
     'Contact CSV cannot cross company boundary.');
 
 $opportunities = new Opportunities($db);
+$today = gmdate('Y-m-d');
 $tomorrow = gmdate('Y-m-d', time() + 86400);
 $nextMonth = gmdate('Y-m-d', time() + 30 * 86400);
 $opp = $opportunities->create($actor, $a, ['account_id' => $contactAccount['id'], 'title' => '设备维护报价',
@@ -201,7 +202,7 @@ $signed = $client->call($quotePath, 'POST', http_build_query([
     'action' => 'agreement.sign', 'csrf' => $client->csrf, 'request_key' => 'sign-' . $tag,
     'data' => $quote + ['version' => 2, 'scope' => 'single', 'allocations' => [[
         'company_id' => $a, 'account_id' => $contactAccount['id'], 'reference_no' => 'SIGNED-' . $tag, 'amount' => '2400.00',
-        'starts_on' => $tomorrow, 'ends_on' => $nextMonth, 'service_level' => 'standard', 'evidence_ref' => 'EVIDENCE-' . $tag,
+        'starts_on' => $today, 'ends_on' => $nextMonth, 'service_level' => 'standard', 'evidence_ref' => 'EVIDENCE-' . $tag,
     ]]],
 ]), ['Content-Type: application/x-www-form-urlencoded']);
 same(303, $signed['code'], 'Nested HTML form issues a single-company agreement.');
@@ -261,7 +262,7 @@ $receive = $serviceClient->call($ticketPath, 'POST', http_build_query([
     'action' => 'ticket.receive', 'csrf' => $serviceClient->csrf, 'request_key' => 'ticket-' . $tag,
     'data' => ['agreement_id' => $agreement['id'], 'category' => 'incident', 'priority' => 'P2', 'title' => '生效前的支持请求',
         'description' => '预先确认服务账号和工单入口', 'source' => 'test-http', 'external_id' => 'EVENT-' . $tag,
-        'occurred_at' => gmdate('Y-m-d\TH:i:s\Z', time() + 1)],
+        'occurred_at' => gmdate('Y-m-d', time() - 86400) . 'T23:59:00Z'],
 ]), ['Content-Type: application/x-www-form-urlencoded']);
 same(303, $receive['code'], 'Service staff can record an out-of-coverage ticket through HTML.');
 $reviewPage = $serviceClient->call($ticketPath);
@@ -269,12 +270,41 @@ same(true, str_contains($reviewPage['body'], '生效前的支持请求'), 'Prese
 same(true, str_contains($reviewPage['body'], '合同尚未生效'), 'Worklist shows ineligibility reason in Chinese.');
 $ticket = $db->row('SELECT id FROM service_tickets WHERE company_id = ? AND agreement_id = ?', [$a, $agreement['id']]);
 $ticketDetailPath = '/?company=' . $a . '&view=tickets&id=' . $ticket['id'];
-same(200, $serviceClient->call($ticketDetailPath)['code'], 'Scoped service ticket detail renders source and contract.');
+$waitingForReview = $serviceClient->call($ticketDetailPath);
+same(200, $waitingForReview['code'], 'Scoped service ticket detail renders source and contract.');
+same(true, str_contains($waitingForReview['body'], '此工单尚未启动服务时钟。'), 'Ticket overview explains why there are no clocks before approval.');
 same(404, $serviceClient->call('/?company=' . $b . '&view=tickets&id=' . $ticket['id'])['code'], 'Ticket page denies sibling company access.');
 $identity->membership($admin, $a, $seller, 'manager', true);
 $client->login($email, $password);
 same(true, str_contains($client->call('/?company=' . $a . '&view=service-settings')['body'], '登记工作日历版本'), 'Manager can open versioned service configuration.');
 same(true, str_contains($client->call($ticketDetailPath)['body'], '复核服务资格'), 'Manager sees eligibility decision form.');
+
+$calendar = $ops->execute($admin, $a, 'service.calendar', 'clock-calendar-' . $tag,
+    ['code' => 'CLOCK-WORK', 'name' => '全天工作台', 'timezone' => 'UTC',
+        'week' => array_fill_keys(range(1, 7), [['00:00', '23:59']]), 'exceptions' => []])['result'];
+$limits = ['P1' => ['response' => 15, 'resolution' => 60], 'P2' => ['response' => 30, 'resolution' => 120],
+    'P3' => ['response' => 90, 'resolution' => 360], 'P4' => ['response' => 120, 'resolution' => 480]];
+$ops->execute($admin, $a, 'service.policy', 'clock-policy-' . $tag,
+    ['service_level' => 'standard', 'calendar_id' => $calendar['id'], 'effective_from' => $today . 'T00:00:00Z',
+        'limits' => $limits, 'pause_for_customer' => true]);
+$queue = $ops->execute($admin, $a, 'service.queue', 'clock-queue-' . $tag, ['code' => 'CLOCK', 'name' => '服务时钟测试'])['result'];
+$ops->execute($admin, $a, 'service.route', 'clock-route-' . $tag, ['category' => 'incident', 'queue_id' => $queue['id']]);
+$approved = $client->call($ticketDetailPath, 'POST', http_build_query([
+    'action' => 'ticket.review', 'csrf' => $client->csrf, 'request_key' => 'approve-ticket-' . $tag,
+    'data' => ['id' => $ticket['id'], 'version' => 1, 'decision' => 'recheck', 'reason' => '合同已生效并启用工作时钟'],
+]), ['Content-Type: application/x-www-form-urlencoded']);
+same(303, $approved['code'], 'Manager rechecks the covered ticket through the normal workbench.');
+$runningClocks = $serviceClient->call($ticketDetailPath)['body'];
+same(2, substr_count($runningClocks, 'class="ticket-clock" data-state="running"'), 'Both clocks run in the ticket overview.');
+same(false, str_contains($runningClocks, '暂停原因'), 'There is no pause reason while both clocks run.');
+if ($evidence = getenv('CRM_TEST_SLA_BROWSER_EVIDENCE')) {
+    $browser = proc_open(['python', '-B', __DIR__ . '/ticket-clock-browser.py', $evidence],
+        [0 => STDIN, 1 => STDOUT, 2 => STDERR], $pipes, dirname(__DIR__),
+        getenv() + ['CRM_BROWSER_EMAIL' => $serviceEmail, 'CRM_BROWSER_PASSWORD' => $password,
+            'CRM_BROWSER_TICKET_PATH' => $ticketDetailPath]);
+    same(true, is_resource($browser), 'Start ticket clocks browser check.');
+    same(0, proc_close($browser), 'Service clocks and pause reason remain visible while handling a ticket at both widths.');
+}
 
 $successEmail = $tag . '.success@example.test';
 $successId = $identity->addUser($admin, '测试工作台客户成功', $successEmail, $password);
