@@ -78,17 +78,35 @@ $renewalRows = static function (array $rows) use ($state, $renewalLink): void {
         <?php formPanel('采集健康度快照', $csrf, 'success.health', '采集当前健康度', static function (): void {
         }, ['agreement_id' => $result['id']]); ?>
     <?php endif; ?>
-    <section class="panel table-panel">
-        <h2>健康度历史</h2>
-        <?php if ($result['health'] === []): ?><p class="empty">尚未采集快照</p><?php endif; ?>
-        <?php foreach ($result['health'] as $snapshot): ?>
-            <p><a href="<?= e(url($base + ['id' => $result['id'], 'snapshot' => $snapshot['id']])) ?>">
-                <?= e($snapshot['updated_at']) ?> UTC · <?= e($snapshot['score']) ?> 分 · <?= e(HealthSnapshots::BANDS[$snapshot['band']]) ?>
-                · 合同 v<?= e($snapshot['agreement_revision']) ?></a></p>
-        <?php endforeach; ?>
+    <?php $healthLink = $base + ['id' => $result['id']]; ?>
+    <section class="panel table-panel" aria-labelledby="health-history">
+        <h2 id="health-history" tabindex="-1">健康度历史</h2>
+        <?php if ($result['health'] === []): ?>
+            <p class="empty"><?= isset($query['cursor']) ? '没有更早的快照' : '尚未采集快照' ?></p>
+        <?php else: ?>
+            <ul>
+            <?php foreach ($result['health'] as $snapshot): ?>
+                <li><a id="health-record-<?= e($snapshot['id']) ?>"
+                    href="<?= e(url($healthLink + ['snapshot' => $snapshot['id'], 'cursor' => $query['cursor'] ?? null])) ?>#health-snapshot"
+                    <?= ($result['snapshot']['id'] ?? null) === $snapshot['id'] ? 'aria-current="true"' : '' ?>>
+                    <time><?= e($snapshot['updated_at']) ?></time> UTC · <?= e($snapshot['score']) ?> 分
+                    · <?= e(HealthSnapshots::BANDS[$snapshot['band']]) ?> · 评分模型 v<?= e($snapshot['model_version']) ?>
+                    · 合同 v<?= e($snapshot['agreement_revision']) ?> · 快照 #<?= e($snapshot['id']) ?></a></li>
+            <?php endforeach; ?>
+            </ul>
+        <?php endif; ?>
+        <?php if (isset($query['cursor'])): ?>
+            <a class="pager" href="<?= e(url($healthLink + ['snapshot' => $result['snapshot']['id'] ?? null])) ?>#health-history">查看最近快照</a>
+        <?php endif; ?>
+        <?php if ($result['health_next_cursor'] !== null): ?>
+            <a class="pager" href="<?= e(url($healthLink + ['snapshot' => $result['snapshot']['id'] ?? null,
+                'cursor' => $result['health_next_cursor']])) ?>#health-history">查看更早的快照</a>
+        <?php endif; ?>
         <?php if (isset($result['snapshot'])): ?>
             <?php $selected = $result['snapshot']; ?>
-            <h3 id="health-snapshot">快照 #<?= e($selected['id']) ?> · 评分模型 v<?= e($selected['model_version']) ?> · <?= e($selected['captured_by_name']) ?></h3>
+            <h3 id="health-snapshot" tabindex="-1">快照 #<?= e($selected['id']) ?> · 评分模型 v<?= e($selected['model_version']) ?></h3>
+            <p><?= e($selected['captured_at']) ?> UTC · <?= e($selected['score']) ?> 分 · <?= e(HealthSnapshots::BANDS[$selected['band']]) ?>
+                · 合同 v<?= e($selected['agreement_revision']) ?> · 采集人 <?= e($selected['captured_by_name']) ?></p>
             <ul>
                 <?php foreach ($selected['signals'] as $signal): ?>
                     <?php $summary = match ($signal['kind']) {
@@ -100,6 +118,8 @@ $renewalRows = static function (array $rows) use ($state, $renewalLink): void {
                     <li><?= e($summary) ?> · 扣 <?= e($signal['deduction']) ?> 分</li>
                 <?php endforeach; ?>
             </ul>
+            <a class="pager" href="#<?= in_array($selected['id'], array_column($result['health'], 'id'), true)
+                ? 'health-record-' . e($selected['id']) : 'health-history' ?>">返回健康度历史</a>
         <?php endif; ?>
     </section>
     <section class="panel table-panel"><h2>续约记录</h2><?php $renewalRows($result['renewals']); ?></section>

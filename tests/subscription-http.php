@@ -201,7 +201,16 @@ $fixtureWrite = static fn (string $action, array $fields): array => $billingOps-
 )['result'];
 $fixtureWrite('success.assign', ['agreement_id' => $fixture['agreement'], 'agreement_version' => 1,
     'owner_id' => $ownerId, 'reason' => '指派案例负责人']);
+$priorHealth = $fixtureWrite('success.health', ['agreement_id' => $fixture['agreement']]);
 $health = $fixtureWrite('success.health', ['agreement_id' => $fixture['agreement']]);
+// Seed a second recorded model in the isolated fixture without changing the live scorer.
+$db->run('UPDATE health_snapshots SET model_version = 2 WHERE company_id = ? AND id = ?', [$billing, $health['id']]);
+$healthPath = "/?company=$billing&view=success-contracts&id=" . $fixture['agreement'];
+$healthPage = $assigned->call($healthPath);
+same(true, str_contains($healthPage['body'], '评分模型 v1') && str_contains($healthPage['body'], '评分模型 v2'),
+    'History labels each persisted model before opening the evidence.');
+same(404, $unassigned->call($healthPath . '&snapshot=' . $priorHealth['id'])['code'],
+    'A historical evidence link still requires the contract assignment.');
 $contractRenewal = $fixtureWrite('renewal.scan', ['as_of' => '2027-12-01', 'window_days' => 31])['items'][0];
 $contact = (new Contacts($db))->save($admin, $billing, $fixture['payer'], ['name' => '续约联系人', 'job_title' => '采购负责人', 'email' => 'buyer@example.test']);
 $fixtureWrite('contact.permission', ['account_id' => $fixture['payer'], 'id' => $contact['id'], 'version' => 1, 'purpose' => 'success',
@@ -266,7 +275,7 @@ if ($browserScript = getenv('CRM_TEST_RETENTION_BROWSER')) {
         'url' => $base, 'logins' => $retentionLogins, 'password' => $password,
         'board' => $boardPath, 'casePath' => $detailPath, 'billPath' => $renewalBill . "&statement=$aprilId",
         'renewal' => $renewal, 'subscription' => $subscription, 'statement' => $aprilId,
-        'health' => $health['id'], 'outreach' => $job['id'], 'cursor' => $boardCursor,
+        'health' => $health['id'], 'priorHealth' => $priorHealth['id'], 'outreach' => $job['id'], 'cursor' => $boardCursor,
         'changeManager' => $manager, 'changePlan' => $plan['plan_id'],
         'changePath' => "/?company=$billing&view=subscriptions&id=$subscription&date=2027-04-30",
         'cancellationPath' => "/?company=$billing&view=subscriptions&id=$anotherCycle&date=2027-05-20",
@@ -276,6 +285,22 @@ if ($browserScript = getenv('CRM_TEST_RETENTION_BROWSER')) {
     $browser = proc_open(['node', $browserScript], [0 => STDIN, 1 => STDOUT, 2 => STDERR], $pipes, dirname(__DIR__), $environment);
     same(0, is_resource($browser) ? proc_close($browser) : -1, 'Renewal browser acceptance');
 }
+
+for ($index = 0; $index < CustomerSuite\WorklistPage::SIZE; $index++) {
+    $db->run('INSERT INTO health_snapshots
+        (company_id,account_id,agreement_id,agreement_revision,score,band,signals,model_version,captured_by,captured_at)
+        SELECT company_id,account_id,agreement_id,agreement_revision,score,band,signals,model_version,captured_by,
+            DATE_SUB(captured_at, INTERVAL 1 DAY) FROM health_snapshots WHERE company_id = ? AND id = ?',
+        [$billing, $priorHealth['id']]);
+}
+$healthResource = "/api.php?company=$billing&resource=success-contracts&id=" . $fixture['agreement'];
+$healthFirst = json_decode($assigned->call($healthResource)['body'], true, flags: JSON_THROW_ON_ERROR);
+$healthNext = json_decode($assigned->call($healthResource . '&cursor=' . rawurlencode($healthFirst['health_next_cursor']))['body'],
+    true, flags: JSON_THROW_ON_ERROR);
+same([50, 2, null], [count($healthFirst['health']), count($healthNext['health']), $healthNext['health_next_cursor']],
+    'All health snapshots remain accessible beyond the first page.');
+same([], array_intersect(array_column($healthFirst['health'], 'id'), array_column($healthNext['health'], 'id')),
+    'Tied capture timestamps do not duplicate snapshots across pages.');
 
 $renewalWindowBoard = new SubscriptionRenewals($db);
 $renewalWindowActor = new Access($db, $ownerId);

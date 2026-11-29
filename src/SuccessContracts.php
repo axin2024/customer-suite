@@ -103,7 +103,7 @@ final class SuccessContracts
         ));
     }
 
-    public function detail(Access $actor, int $company, int $id): array
+    public function detail(Access $actor, int $company, int $id, ?string $healthCursor = null): array
     {
         $this->readable($actor, $company, $id);
         $agreements = new Agreements($this->db);
@@ -117,7 +117,9 @@ final class SuccessContracts
         $contract['assignment_version'] = $assignment['version'] ?? 0;
         $main = (new Accounts($this->db))->currentId($company, $contract['account_id']);
         $contract['account_state'] = $this->db->row('SELECT state FROM accounts WHERE company_id = ? AND id = ?', [$company, $main])['state'];
-        $contract['health'] = (new HealthSnapshots($this->db))->list($actor, $company, null, null, $id)['items'];
+        $health = (new HealthSnapshots($this->db))->list($actor, $company, null, $healthCursor, $id);
+        $contract['health'] = $health['items'];
+        $contract['health_next_cursor'] = $health['next_cursor'];
         $contract['renewals'] = (new Renewals($this->db))->list($actor, $company, null, null, $id)['items'];
         return $contract;
     }

@@ -57,9 +57,27 @@ async function renewalJourney(browser, width) {
     await screenshot(page, `renewal-${width}`);
 
     await activate(page, page.getByRole('link', { name: /查看评分依据/ }));
-    await page.locator('#health-snapshot').waitFor();
+    const snapshot = page.locator('#health-snapshot');
+    await snapshot.filter({ hasText: `快照 #${fixture.health} · 评分模型 v2` }).waitFor();
+    await page.waitForFunction(() => document.activeElement.id === 'health-snapshot');
     assert.equal(new URL(page.url()).searchParams.get('snapshot'), String(fixture.health));
-    await page.goBack();
+    const history = page.getByRole('region', { name: '健康度历史' });
+    const latest = history.locator(`#health-record-${fixture.health}`);
+    const prior = history.locator(`#health-record-${fixture.priorHealth}`);
+    assert.match(await latest.innerText(), /评分模型 v2/);
+    assert.match(await prior.innerText(), /评分模型 v1/);
+    assert.equal(await latest.getAttribute('aria-current'), 'true');
+    await assertWidth(page);
+    await screenshot(page, `health-risk-${width}`);
+    await activate(page, prior);
+    await snapshot.filter({ hasText: `快照 #${fixture.priorHealth} · 评分模型 v1` }).waitFor();
+    await history.getByText(/未解决工单 .*已升级 .*扣/).waitFor();
+    await activate(page, history.getByRole('link', { name: '返回健康度历史' }));
+    await page.waitForFunction(id => document.activeElement.id === id, `health-record-${fixture.priorHealth}`);
+    assert.equal(await prior.getAttribute('aria-current'), 'true');
+    await assertWidth(page);
+    await screenshot(page, `health-history-${width}`);
+    await page.goto(fixture.url + fixture.casePath);
     await activate(page, page.getByRole('link', { name: '查看触达回执', exact: true }));
     await page.locator(`#outreach-${fixture.outreach}`).waitFor();
     await page.goBack();
@@ -84,7 +102,8 @@ async function renewalJourney(browser, width) {
     assert.equal(returned.searchParams.get('before'), String(fixture.cursor));
     assert.equal(returned.hash, `#retention-${fixture.renewal}`);
     await assertWidth(page);
-    return { width, input: 'keyboard', restoredMonth: '2027-04', restoredRow: fixture.renewal, statement: fixture.statement };
+    return { width, input: 'keyboard', restoredMonth: '2027-04', restoredRow: fixture.renewal, statement: fixture.statement,
+      health: { originalLink: fixture.health, currentModel: 2, history: fixture.priorHealth, historicalModel: 1, focusReturned: true } };
   } finally {
     await context.close();
   }

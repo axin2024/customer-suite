@@ -68,7 +68,7 @@ final class Queries
             'receipts' => (new Receipts($this->db))->read($actor, $company, Input::key($query['key'] ?? null, '请求标识', 128)),
             'success-contracts' => $id === null
                 ? (new SuccessContracts($this->db))->list($actor, $company, $cursor)
-                : (new SuccessContracts($this->db))->detail($actor, $company, $id),
+                : (new SuccessContracts($this->db))->detail($actor, $company, $id, $cursor),
             'health' => $id === null
                 ? (new HealthSnapshots($this->db))->list($actor, $company, Input::optionalText($query['state'] ?? null, '健康度等级', 20), $cursor)
                 : (new HealthSnapshots($this->db))->detail($actor, $company, $id),
