@@ -390,6 +390,32 @@ $csvPath = '/export.php?company=' . $a . '&report=' . $report['id'];
 same(true, str_contains($client->call($reportPath)['body'], '导出当前范围 CSV'), 'Report page links the scoped CSV.');
 same(false, str_contains($client->call($reportPath)['body'], '绝不出现在旧公司 CSV'), 'Manager with no subsidiary role does not see its report row.');
 same(404, $client->call($csvPath . '&scope_company=' . $branch)['code'], 'Unauthorized branch filter returns no CSV file.');
+$browserReport = $client->call($reportPath . '&scope_company=' . $a . '&funnel_stage=proposal');
+same(200, $browserReport['code'], 'Authorized stage drill opens in the workbench.');
+same(true, str_contains($browserReport['body'], '漏斗阶段 曾报价'), 'Workbench identifies the applied funnel facet.');
+same(404, $client->call($reportPath . '&scope_company=' . $branch . '&funnel_stage=entered')['code'], 'Stage filter cannot widen the authorized scope.');
+$stageCsv = $client->call($csvPath . '&scope_company=' . $a . '&funnel_stage=proposal');
+same(200, $stageCsv['code'], 'Scoped stage export is available.');
+same(true, str_contains($stageCsv['body'], '设备维护报价'), 'Scoped stage export retains the linked opportunity.');
+same(false, str_contains($stageCsv['body'], 'SIGNED-' . $tag), 'Scoped funnel export excludes contracts.');
+$frozenForecast = $ops->execute($admin, $a, 'forecast.capture', 'forecast-' . $tag,
+    ['label' => '回归预测周期', 'period_start' => $tomorrow, 'period_end' => $nextMonth])['result'];
+$forecastPath = '/?company=' . $a . '&view=forecasts&id=' . $frozenForecast['id'];
+$forecastPage = $client->call($forecastPath);
+same(200, $forecastPage['code'], 'Forecast detail opens with the real frozen snapshot.');
+same(true, str_contains($forecastPage['body'], 'datetime="' . $tomorrow . '"'), 'Forecast shows the saved inclusive start date.');
+same(true, str_contains($forecastPage['body'], 'datetime="' . $nextMonth . '"'), 'Forecast shows the saved inclusive end date.');
+if ($browserEvidence = getenv('CRM_TEST_REPORT_BROWSER_EVIDENCE')) {
+    $launch = proc_open(['node', __DIR__ . '/report-funnel-browser.cjs', $browserEvidence],
+        [0 => ['pipe', 'r'], 1 => STDOUT, 2 => STDERR], $browserPipes, __DIR__, getenv() + [
+            'CRM_BROWSER_EMAIL' => $email, 'CRM_BROWSER_PASSWORD' => $password, 'CRM_BROWSER_REPORT_PATH' => $reportPath,
+            'CRM_BROWSER_FORECAST_PATH' => $forecastPath, 'CRM_BROWSER_COMPANY' => (string) $a,
+            'CRM_BROWSER_PERIOD_START' => $tomorrow, 'CRM_BROWSER_PERIOD_END' => $nextMonth,
+        ]);
+    same(true, is_resource($launch), 'Chrome report proof launches.');
+    fclose($browserPipes[0]);
+    same(0, proc_close($launch), 'Desktop and phone confirm report counts, amounts and precise drill-down.');
+}
 
 $reviewLeadEmail = 'approver-lead-' . $tag . '@example.test';
 $reviewPeerEmail = 'approver-peer-' . $tag . '@example.test';

@@ -186,12 +186,15 @@ $rowsTable = static function (array $rows, array $providedColumns, ?string $link
         <?php require __DIR__ . '/ticket-record.php'; ?>
     <?php endif; ?>
     <?php if ($view === 'forecasts'): ?>
-        <section class="panel table-panel"><h2>币种汇总</h2>
+        <section class="panel table-panel"><h2>预期成交周期与币种汇总</h2>
+            <p>预计成交 <time datetime="<?= e($result['period_start']) ?>"><?= e($result['period_start']) ?></time>
+                至 <time datetime="<?= e($result['period_end']) ?>"><?= e($result['period_end']) ?></time>（含首尾日期）</p>
             <?php $rowsTable($result['totals'], ['currency' => '币种', 'opportunity_count' => '商机数', 'value_minor' => '金额', 'weighted_minor' => '加权额']); ?>
         </section>
         <section class="panel table-panel"><h2>快照明细</h2>
-            <?php $rowsTable($result['items'], ['opportunity_id' => '商机编号', 'title' => '商机', 'stage' => '阶段', 'value_minor' => '金额',
-                'probability_bps' => '胜率', 'weighted_minor' => '加权额']); ?>
+            <?php $rowsTable($result['items'], ['opportunity_id' => '商机编号', 'title' => '商机', 'stage' => '阶段',
+                'expected_close' => '预计成交日', 'currency' => '币种', 'value_minor' => '金额', 'probability_bps' => '胜率',
+                'weighted_minor' => '加权额']); ?>
         </section>
     <?php endif; ?>
     <?php if (isset($result['timeline'])): ?>

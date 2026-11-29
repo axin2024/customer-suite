@@ -7,6 +7,12 @@ namespace CustomerSuite;
 final class Reports
 {
     public const KINDS = ['opportunity' => '商机', 'agreement' => '合同'];
+    public const FUNNEL = ['entered' => '进入', 'qualified' => '已确认资格', 'proposal' => '曾报价',
+        'negotiation' => '曾谈判', 'won' => '赢单', 'lost' => '流失'];
+    private const FUNNEL_RULES = ['entered' => 'TRUE', 'qualified' => 'r.furthest_step >= 2',
+        'proposal' => 'r.furthest_step >= 3', 'negotiation' => 'r.furthest_step >= 4',
+        'won' => 'r.furthest_step = 5', 'lost' => "r.stage = 'lost'"];
+    private const CHANNELS = ['first' => 'first_channel', 'recent' => 'recent_channel'];
 
     public function __construct(private readonly Database $db)
     {
@@ -38,13 +44,15 @@ final class Reports
             'SELECT r.kind,COUNT(*) AS record_count,COUNT(r.cny_minor) AS valued_count,SUM(r.cny_minor) AS cny_minor'
             . $sql . ' GROUP BY r.kind ORDER BY r.kind', $params,
         );
-        $funnel = $this->db->rows(
-            "SELECT r.company_id,COUNT(*) AS entered,SUM(r.furthest_step >= 2) AS qualified,SUM(r.furthest_step >= 3) AS proposal,
-                SUM(r.furthest_step >= 4) AS negotiation,SUM(r.furthest_step = 5) AS won,SUM(r.stage = 'lost') AS lost"
-             . $sql . " AND r.kind = 'opportunity' GROUP BY r.company_id ORDER BY r.company_id", $params,
-        );
+        $metrics = [];
+        foreach (self::FUNNEL_RULES as $metric => $rule) {
+            $amount = "CASE WHEN $rule THEN r.cny_minor END";
+            $metrics[] = "SUM($rule) AS $metric, SUM($amount) AS {$metric}_cny_minor, COUNT($amount) AS {$metric}_valued";
+        }
+        $funnel = $this->db->rows('SELECT r.company_id,' . implode(',', $metrics)
+            . $sql . " AND r.kind = 'opportunity' GROUP BY r.company_id ORDER BY r.company_id", $params);
         $channels = [];
-        foreach (['first' => 'first_channel', 'recent' => 'recent_channel'] as $key => $column) {
+        foreach (self::CHANNELS as $key => $column) {
             $channels[$key] = $this->db->rows(
                 "SELECT r.company_id,r.$column AS channel,COUNT(*) AS opportunities,
                     SUM(r.stage = 'won') AS won,COUNT(CASE WHEN r.stage = 'won' THEN r.cny_minor END) AS valued_wins,
@@ -127,6 +135,21 @@ final class Reports
         if (isset($query['stage'])) {
             $sql .= ' AND r.stage = ?';
             $params[] = Input::choice($query['stage'], '商机阶段', array_keys(Opportunities::WEIGHTS));
+        }
+        if (isset($query['funnel_stage'])) {
+            $step = Input::choice($query['funnel_stage'], '漏斗阶段', array_keys(self::FUNNEL_RULES));
+            $sql .= " AND r.kind = 'opportunity' AND " . self::FUNNEL_RULES[$step];
+        }
+        if (isset($query['attribution'])) {
+            $attribution = Input::choice($query['attribution'], '渠道归因', array_keys(self::CHANNELS));
+            $column = self::CHANNELS[$attribution];
+            $sql .= " AND r.kind = 'opportunity'";
+            if (($query['channel'] ?? null) === '') {
+                $sql .= " AND r.$column IS NULL";
+            } else {
+                $sql .= " AND r.$column = ?";
+                $params[] = Input::text($query['channel'] ?? null, '渠道', 40);
+            }
         }
         return [$snapshot, $scopes, $sql, $params];
     }

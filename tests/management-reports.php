@@ -118,10 +118,22 @@ same(100000000, $row['value_minor'], 'Amount before historical cutoff remains 1,
 same('event', $row['first_channel'], 'First attribution is deterministic even at equal touch time.');
 same('web', $row['recent_channel'], 'Recent attribution uses newest matching tie ID.');
 same(1, (int) $aDrill['funnel'][0]['negotiation'], 'Ever-reached stage is counted in the funnel.');
+same(100000000, (int) $aDrill['funnel'][0]['negotiation_cny_minor'], 'Stage total uses the frozen amount.');
+same(null, $aDrill['funnel'][0]['won_cny_minor'], 'An empty stage has no underlying amount.');
+$negotiation = $queries->read($manager, $hq, 'reports', $report + ['scope_company' => $a, 'funnel_stage' => 'negotiation']);
+same([$aOpp['id']], array_column($negotiation['items'], 'object_id'), 'Funnel stage includes its matching business record only.');
+$channel = $queries->read($manager, $hq, 'reports', $report + ['scope_company' => $a, 'attribution' => 'first', 'channel' => 'event']);
+same([$aOpp['id']], array_column($channel['items'], 'object_id'), 'Channel drill preserves chosen company and attribution.');
+$noTouch = $queries->read($manager, $hq, 'reports', $report + ['scope_company' => $b, 'attribution' => 'first', 'channel' => '']);
+same([$bOpp], array_column($noTouch['items'], 'object_id'), 'No-touch channel drill selects NULL source.');
 $bDrill = $queries->read($manager, $hq, 'reports', $report + ['scope_company' => $b, 'kind' => 'opportunity'])['items'][0];
 same($bOpp, $bDrill['object_id'], 'JPY record is attributed to the correct company.');
 same('47500', (string) $bDrill['cny_minor'], 'Zero-decimal JPY converted to CNY cents with exact decimal arithmetic.');
 same('0.04750000', $bDrill['fx_rate'], 'Applied rate kept at eight-digit scale.');
+$afterRollback = $write($manager, $hq, 'report.capture', array_replace($payload, ['as_of' => $start . 'T03:05:00Z']));
+$afterDrill = $queries->read($manager, $hq, 'reports', ['id' => $afterRollback['id'], 'scope_company' => $a, 'funnel_stage' => 'negotiation']);
+same([[$aOpp['id'], 'proposal', 125000000]], array_map(static fn (array $item): array =>
+    [$item['object_id'], $item['stage'], $item['value_minor']], $afterDrill['items']), 'Historical stage drill includes the rolled-back opportunity at its current amount.');
 
 $setTime('2026-11-20T10:02:00Z');
 $identity->membership($admin, $b, $bSeller->userId, 'success', true);

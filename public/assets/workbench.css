@@ -79,6 +79,15 @@ summary { font-weight: 700; cursor: pointer; }
 .filters { display: flex; flex-wrap: wrap; gap: 5px; margin: 18px 0 11px; }
 .filters a { padding: 4px 9px; border-radius: 6px; text-decoration: none; }
 .filters a[aria-current] { background: var(--selection); font-weight: 700; }
+.report-funnel { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 275px), 1fr)); gap: 12px; margin-block: 12px; }
+.report-funnel-company { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.report-funnel-company h3 { margin: 0; overflow-wrap: anywhere; }
+.report-funnel-stage { display: grid; grid-template-columns: minmax(0, 6em) minmax(0, 1fr) auto; gap: 8px; align-items: center; min-height: 44px; }
+.report-funnel-stage meter { width: 100%; min-width: 0; }
+.report-funnel-stage meter::-webkit-meter-optimum-value { background: var(--accent); }
+.report-funnel-amounts summary { display: list-item; min-height: 44px; padding-block: 10px; }
+.report-funnel-amounts caption { text-align: left; color: var(--muted); }
+#report-rows { scroll-margin-block: 12px; }
 .queue-filter, .lead-filters { align-items: end; }
 .queue-filter input { width: 160px; }
 .lead-filters input { width: min(100%, 14rem); }
