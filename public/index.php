@@ -107,6 +107,13 @@ try {
                 $back[$parameter] = (string) $query[$parameter];
             }
         }
+        if ($view === 'leads') {
+            foreach (['source', 'owner', 'cursor'] as $parameter) {
+                if (isset($query[$parameter]) && is_string($query[$parameter]) && $query[$parameter] !== '') {
+                    $back[$parameter] = $query[$parameter];
+                }
+            }
+        }
         if ($action === 'batch.create') {
             $back = ['company' => $chosen, 'view' => 'batches', 'id' => $_SESSION['flash']['result']['id']];
         }

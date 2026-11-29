@@ -216,6 +216,7 @@ $deliveryId = $identity->addUser($admin, '测试工作台实施', $deliveryEmail
 $identity->membership($admin, $a, $deliveryId, 'delivery', true);
 $delivery = new Access($db, $deliveryId);
 $ops = new Operations($db);
+require __DIR__ . '/lead-filters-http.php';
 $opened = $ops->execute($actor, $a, 'handover.open', 'handover-' . $tag, [
     'agreement_id' => $agreement['id'], 'agreement_version' => 1, 'agreement_revision' => 1, 'owner_id' => $deliveryId,
     'contact_id' => $contact['id'], 'scope' => '维护服务培训与文档交付',

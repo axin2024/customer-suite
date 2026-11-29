@@ -78,6 +78,10 @@ $title = $section[0] ?? ($view === 'settings' ? '组织与权限' : '工作台')
                         ? '试算已完成，订阅及账单维持原版本。' : ($receipt['replayed'] ? '操作已按原回执返回' : '操作已保存') ?>
                         <?php if (isset($receipt['result']['id'])): ?> · 记录 #<?= e($receipt['result']['id']) ?><?php endif; ?>
                         <?php if (isset($receipt['result']['version'])): ?> · v<?= e($receipt['result']['version']) ?><?php endif; ?>
+                        <?php if ($view === 'leads' && in_array($receipt['action'] ?? null, ['lead.claim', 'lead.reassign'], true)): ?>
+                            <?php if ($receipt['result']['owner_id'] === null): ?> · 已回收至待认领队列
+                            <?php else: ?> · 已分配给销售 #<?= e($receipt['result']['owner_id']) ?><?php endif; ?>
+                        <?php endif; ?>
                         <?php if ($view === 'tickets' && isset($receipt['result']['count'])): ?> · 已升级 <?= e($receipt['result']['count']) ?> 条<?php endif; ?>
                         <?php if ($view === 'tickets' && !isset($query['id']) && isset($receipt['result']['id'])): ?>
                             <a href="<?= e(url(['company' => $chosen, 'view' => 'tickets', 'id' => $receipt['result']['id']])) ?>">查看工单</a>

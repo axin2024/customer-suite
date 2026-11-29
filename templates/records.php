@@ -16,9 +16,19 @@ $baseLink = ['company' => $chosen, 'view' => $view];
 if ($view === 'tickets' && isset($query['queue'])) {
     $baseLink['queue'] = (int) $query['queue'];
 }
+$recordContext = [];
+if ($view === 'leads') {
+    foreach (['source', 'owner'] as $filter) {
+        if (isset($query[$filter]) && is_string($query[$filter]) && $query[$filter] !== '') {
+            $baseLink[$filter] = $query[$filter];
+        }
+    }
+    $recordContext = array_filter(array_intersect_key($query, ['state' => true, 'cursor' => true]), 'is_string');
+}
 $columns = match ($view) {
     'accounts' => ['id' => '编号', 'name' => '客户', 'state' => '状态', 'owner_id' => '负责人', 'version' => '版本', 'updated_at' => '更新时间'],
-    'leads' => ['id' => '编号', 'name' => '线索', 'state' => '状态', 'owner_id' => '负责人', 'next_follow_up' => '下次跟进', 'version' => '版本'],
+    'leads' => ['id' => '编号', 'name' => '线索', 'state' => '状态', 'recent_source' => '最近来源', 'owner_name' => '负责人',
+        'next_follow_up' => '下次跟进', 'version' => '版本'],
     'campaigns' => ['id' => '编号', 'code' => '代码', 'name' => '活动', 'channel' => '渠道', 'touch_count' => '触点数'],
     'opportunities' => ['id' => '编号', 'title' => '商机', 'stage' => '阶段', 'currency' => '币种', 'value_minor' => '金额',
         'probability_bps' => '胜率', 'expected_close' => '预计成交', 'version' => '版本'],
@@ -41,10 +51,11 @@ $renderValue = static function (array $row, string $col) use ($stateNames): stri
         'service_level' => \CustomerSuite\Agreements::LEVELS[$value] ?? '—',
         'category' => ServiceSettings::CATEGORIES[$value] ?? '—',
         'review_reason' => ServiceTickets::REVIEW_REASONS[$value] ?? '—',
+        'owner_name' => $row['owner_id'] === null ? '未分配' : trim(($value ?? '') . ' #' . $row['owner_id']),
         default => $value === null ? '—' : (string) $value,
     };
 };
-$rowsTable = static function (array $rows, array $providedColumns, ?string $linkColumn = null) use ($renderValue, $baseLink, $view): void {
+$rowsTable = static function (array $rows, array $providedColumns, ?string $linkColumn = null) use ($renderValue, $baseLink, $view, $recordContext): void {
     if ($rows === []) {
         echo '<p class="empty">暂无记录</p>';
         return;
@@ -60,7 +71,7 @@ $rowsTable = static function (array $rows, array $providedColumns, ?string $link
             $output = e($renderValue($row, $col));
             echo '<td>';
             if ($col === $linkColumn && $view !== 'campaigns') {
-                echo '<a href="', e(url($baseLink + ['id' => $row['id']])), '">', $output, '</a>';
+                echo '<a href="', e(url($baseLink + ['id' => $row['id']] + $recordContext)), '">', $output, '</a>';
             } else {
                 echo $output;
             }
@@ -85,6 +96,19 @@ $rowsTable = static function (array $rows, array $providedColumns, ?string $link
             <?php endforeach; ?>
         </nav>
     <?php endif; ?>
+    <?php if ($view === 'leads'): ?>
+        <form class="filters lead-filters" method="get" aria-label="线索队列筛选">
+            <input type="hidden" name="company" value="<?= e($chosen) ?>">
+            <input type="hidden" name="view" value="leads">
+            <input type="hidden" name="state" value="<?= e($query['state'] ?? 'open') ?>">
+            <label>任一触点来源<input name="source" maxlength="40" value="<?= e($baseLink['source'] ?? '') ?>"></label>
+            <label>负责人编号<input type="number" name="owner" min="1" value="<?= e($baseLink['owner'] ?? '') ?>"></label>
+            <button type="submit">筛选线索</button>
+            <?php if (isset($baseLink['source']) || isset($baseLink['owner'])): ?>
+                <a href="<?= e(url(['company' => $chosen, 'view' => 'leads', 'state' => $query['state'] ?? 'open'])) ?>">清除筛选</a>
+            <?php endif; ?>
+        </form>
+    <?php endif; ?>
     <?php if ($view === 'tickets'): ?>
         <form class="filters queue-filter" method="get">
             <input type="hidden" name="company" value="<?= e($chosen) ?>">
@@ -104,7 +128,7 @@ $rowsTable = static function (array $rows, array $providedColumns, ?string $link
         <a class="pager" href="<?= e(url($baseLink + ['state' => $query['state'] ?? null, 'cursor' => $result['next_cursor']])) ?>">下一页</a>
     <?php endif; ?>
 <?php else: ?>
-    <a class="pager" href="<?= e(url($baseLink)) ?>">← 返回列表</a>
+    <a class="pager" href="<?= e(url($baseLink + $recordContext)) ?>">← 返回列表</a>
     <?php if ($view === 'tickets'): ?>
         <?php require __DIR__ . '/ticket-clocks.php'; ?>
     <?php endif; ?>

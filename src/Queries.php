@@ -34,7 +34,9 @@ final class Queries
                 $id ?? throw new BusinessError('须指定客户编号。'), Input::text($query['channel'] ?? 'email', '渠道', 20))],
             'campaigns' => ['items' => (new Campaigns($this->db))->list($actor, $company, $after ?: PHP_INT_MAX)],
             'leads' => $id === null
-                ? (new Leads($this->db))->list($actor, $company, Input::text($query['state'] ?? 'open', '线索状态', 20), $cursor)
+                ? (new Leads($this->db))->list($actor, $company, Input::text($query['state'] ?? 'open', '线索状态', 20), $cursor,
+                    Input::optionalText($query['source'] ?? null, '线索来源', 40),
+                    !isset($query['owner']) || $query['owner'] === '' ? null : Input::id($query['owner'], '负责人编号'))
                 : (new Leads($this->db))->detail($actor, $company, $id, $after),
             'opportunities' => $id === null
                 ? (new Opportunities($this->db))->list($actor, $company, Input::text($query['state'] ?? 'discovery', '商机阶段', 20), $cursor)

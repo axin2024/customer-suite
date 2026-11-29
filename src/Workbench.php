@@ -27,6 +27,7 @@ final class Workbench
     public const STATES = [
         'active' => '正常', 'frozen' => '冻结', 'merged' => '已归并',
         'open' => '待认领', 'assigned' => '已分配', 'qualified' => '已确认资格', 'converted' => '已转化', 'closed' => '已关闭',
+        'all' => '全部状态',
         'discovery' => '初步接洽', 'proposal' => '报价准备', 'negotiation' => '谈判', 'won' => '赢单', 'lost' => '流失',
         'draft' => '草拟', 'pending' => '待审批', 'approved' => '已批准', 'rejected' => '已拒绝', 'contracted' => '已转合同',
         'archived' => '历史修订', 'signed' => '已签署', 'fulfilling' => '履约中', 'renewing' => '续约中', 'ended' => '已终止',
@@ -41,7 +42,7 @@ final class Workbench
     ];
     public const FILTERS = [
         'accounts' => ['active', 'frozen', 'merged'],
-        'leads' => ['open', 'assigned', 'qualified', 'converted', 'closed'],
+        'leads' => ['open', 'assigned', 'qualified', 'converted', 'closed', 'all'],
         'opportunities' => ['discovery', 'qualified', 'proposal', 'negotiation', 'won', 'lost'],
         'quotes' => ['pending', 'draft', 'approved', 'rejected', 'contracted'],
         'agreements' => ['signed', 'fulfilling', 'renewing', 'ended'],

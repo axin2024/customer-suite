@@ -69,17 +69,38 @@ final class Leads
         });
     }
 
-    public function list(Access $actor, int $companyId, string $state = 'open', ?string $cursor = null): array
+    public function list(Access $actor, int $companyId, string $state = 'open', ?string $cursor = null,
+        ?string $source = null, ?int $owner = null): array
     {
         $actor->allow($companyId, 'manager', 'marketing', 'sales');
-        $state = Input::choice($state, '线索状态', ['open', 'assigned', 'qualified', 'converted', 'closed']);
+        $state = Input::choice($state, '线索状态', ['open', 'assigned', 'qualified', 'converted', 'closed', 'all']);
         $own = !$actor->has($companyId, 'manager', 'marketing') && $state !== 'open';
+        $where = ['l.company_id = ?'];
+        $parameters = [$companyId];
+        if ($state !== 'all') {
+            $where[] = 'l.state = ?';
+            $parameters[] = $state;
+        }
+        if ($own) {
+            $where[] = $state === 'all' ? "(l.state = 'open' OR l.owner_id = ?)" : 'l.owner_id = ?';
+            $parameters[] = $actor->userId;
+        }
+        if ($source !== null) {
+            $where[] = 'EXISTS (SELECT 1 FROM lead_touches t WHERE t.company_id = l.company_id AND t.lead_id = l.id AND t.source = ?)';
+            $parameters[] = strtolower(Input::key($source, '线索来源', 40));
+        }
+        if ($owner !== null) {
+            $where[] = 'l.owner_id = ?';
+            $parameters[] = $owner;
+        }
         $page = WorklistPage::read($cursor);
         return WorklistPage::result($this->db->rows(
-            'SELECT id,name,state,owner_id,account_id,next_follow_up,version,updated_at FROM leads
-             WHERE company_id = ? AND state = ?' . ($own ? ' AND owner_id = ?' : '') . $page->clause() .
-            ' ORDER BY updated_at DESC,id DESC LIMIT ' . (WorklistPage::SIZE + 1),
-            [$companyId, $state, ...($own ? [$actor->userId] : []), ...$page->parameters()],
+            'SELECT l.id,l.name,l.state,l.owner_id,u.display_name AS owner_name,l.account_id,l.next_follow_up,l.version,l.updated_at,
+                (SELECT t.source FROM lead_touches t WHERE t.company_id=l.company_id AND t.lead_id=l.id
+                    ORDER BY t.occurred_at DESC,t.id DESC LIMIT 1) AS recent_source
+             FROM leads l LEFT JOIN users u ON u.id=l.owner_id WHERE ' . implode(' AND ', $where) . $page->clause('l') .
+            ' ORDER BY l.updated_at DESC,l.id DESC LIMIT ' . (WorklistPage::SIZE + 1),
+            [...$parameters, ...$page->parameters()],
         ));
     }
 
@@ -105,6 +126,8 @@ final class Leads
         );
         $lead['first_touch'] = $this->touchBoundary($companyId, $id, false);
         $lead['recent_touch'] = $this->touchBoundary($companyId, $id, true);
+        $lead['recent_source'] = $lead['recent_touch']['source'] ?? null;
+        $lead['owner_name'] = $this->ownership($companyId, $lead)['owner']['display_name'] ?? null;
         $lead['timeline'] = $this->audit->timeline($companyId, 'lead', $id);
         return $lead;
     }
@@ -124,7 +147,7 @@ final class Leads
     private function touchBoundary(int $companyId, int $leadId, bool $newest): ?array
     {
         return $this->db->row(
-            'SELECT id,campaign_id,occurred_at FROM lead_touches WHERE company_id = ? AND lead_id = ?
+            'SELECT id,campaign_id,source,occurred_at FROM lead_touches WHERE company_id = ? AND lead_id = ?
              ORDER BY occurred_at ' . ($newest ? 'DESC,id DESC' : 'ASC,id ASC') . ' LIMIT 1',
             [$companyId, $leadId],
         );

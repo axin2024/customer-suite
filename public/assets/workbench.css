@@ -79,8 +79,9 @@ summary { font-weight: 700; cursor: pointer; }
 .filters { display: flex; flex-wrap: wrap; gap: 5px; margin: 18px 0 11px; }
 .filters a { padding: 4px 9px; border-radius: 6px; text-decoration: none; }
 .filters a[aria-current] { background: var(--selection); font-weight: 700; }
-.queue-filter { align-items: end; }
+.queue-filter, .lead-filters { align-items: end; }
 .queue-filter input { width: 160px; }
+.lead-filters input { width: min(100%, 14rem); }
 .pager { display: inline-block; margin: 0 0 10px; }
 .ticket-overview { position: sticky; top: 0; z-index: 1; max-height: min(42vh, 320px); overflow: auto; overflow-wrap: anywhere; }
 html:has(.ticket-overview) { scroll-padding-block-start: min(42vh, 320px); }
