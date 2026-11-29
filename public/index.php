@@ -126,6 +126,12 @@ try {
         if ($view === 'subscriptions' && isset($_SESSION['flash']['result']['statement_id'])) {
             $back['id'] = $_SESSION['flash']['result']['subscription_id'];
             $back['statement'] = $_SESSION['flash']['result']['statement_id'];
+            if (in_array($action, ['billing.draft', 'billing.lock'], true)) {
+                WebResponse::redirect($back, 'subscription-bill');
+            }
+            if (in_array($action, ['dispute.raise', 'dispute.decide'], true)) {
+                WebResponse::redirect($back, 'billing-dispute-' . $_SESSION['flash']['result']['dispute_id']);
+            }
         }
         if ($action === 'usage.review') {
             foreach (['disposition','usage_day','usage_source','usage_event','usage_before_at','usage_before_id','receipt_source','receipt_event','receipt_before'] as $parameter) {

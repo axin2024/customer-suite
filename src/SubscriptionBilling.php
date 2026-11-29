@@ -226,6 +226,7 @@ final class SubscriptionBilling
             FROM subscription_statement_lines WHERE company_id=? AND statement_id=? ORDER BY origin_period,origin_key',[$company,$s['id']]);
         $credits = $this->db->rows('SELECT DISTINCT c.id,c.usage_id,c.evidence,c.units,c.reason FROM subscription_usage_credits c JOIN subscription_statement_lines l
             ON l.company_id=c.company_id AND l.usage_id=c.usage_id WHERE l.company_id=? AND l.statement_id=? ORDER BY c.id',[$company,$s['id']]);
-        return $this->receipt($s)+['lines'=>$lines,'credits'=>$credits]+(new BillingReview($this->db))->totals($company,$s);
+        return $this->receipt($s)+['lines'=>$lines,'credits'=>$credits]
+            +(new BillingReview($this->db))->totals($company,$s,$actor->has($company,'manager','finance'));
     }
 }

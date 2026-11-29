@@ -71,11 +71,13 @@ final class BillingReview
         return $result;
     }
 
-    public function totals(int $company,array $s): array
+    public function totals(int $company,array $s,bool $includeReviewer = false): array
     {
         $payments = $this->db->rows('SELECT id,receipt_no,received_on,amount_minor FROM statement_payments WHERE company_id=? AND statement_id=? ORDER BY id',[$company,$s['id']]);
-        $disputes = $this->db->rows('SELECT id,usage_id,units,disputed_minor,reason,state,revision,raised_by,decided_by,decision_reason,credit_id FROM subscription_disputes
-            WHERE company_id=? AND statement_id=? ORDER BY id',[$company,$s['id']]);
+        $disputes = $this->db->rows('SELECT d.id,d.usage_id,d.units,d.disputed_minor,d.reason,d.state,d.revision,d.raised_by,
+            d.decided_by,d.decision_reason,d.credit_id' . ($includeReviewer ? ',u.display_name AS reviewer_name' : '') .
+            ' FROM subscription_disputes d' . ($includeReviewer ? ' LEFT JOIN users u ON u.id=d.decided_by' : '') .
+            ' WHERE d.company_id=? AND d.statement_id=? ORDER BY d.id',[$company,$s['id']]);
         $held = 0;
         foreach ($disputes as $d) {
             if (in_array($d['state'],['open','held'],true)) {

@@ -57,21 +57,62 @@ if ($finance) {
 <?php if (!isset($result['statement'])) { return; }
 $bill = $result['statement'];
 $ref = ['id'=>$bill['statement_id'],'version'=>$bill['statement_rev']];
+$kinds = ['fixed'=>'固定费','overage'=>'超量费','adjustment'=>'跨期调整'];
+$groups = array_fill_keys(array_keys($kinds), []);
+foreach ($bill['lines'] as $line) {
+    $groups[$line['kind']][] = $line;
+}
+$disputesByUsage = array_column($bill['disputes'], 'id', 'usage_id');
+$overageUsages = array_column($groups['overage'], 'usage_id');
+$disputeStates = ['open'=>'待复核','held'=>'继续冻结','credited'=>'已抵扣','denied'=>'驳回'];
 ?>
-<section id="subscription-bill" class="panel table-panel"><h2><?= e($bill['billing_period']) ?> 账单 #<?= e($bill['statement_id']) ?></h2>
+<section id="subscription-bill" class="panel table-panel" tabindex="-1" aria-labelledby="subscription-bill-title">
+<h2 id="subscription-bill-title"><?= e($bill['billing_period']) ?> 账单 #<?= e($bill['statement_id']) ?></h2>
 <?php if (isset($result['renewal_back'])): ?><a class="pager" href="<?= e(url($result['renewal_back'])) ?>">← 返回续约 #<?= e($result['renewal_back']['id']) ?></a><?php endif; ?>
+<p>版本 v<?= e($bill['statement_rev']) ?> · <?= $bill['state'] === 'locked' ? '已锁定' : '待复核' ?></p>
 <p>合计 <?= e($money($bill['total_minor'])) ?> · 争议冻结 <?= e($money($bill['disputed_minor'])) ?> · 已收 <?= e($money($bill['paid_minor'])) ?> · 可收 <?= e($money($bill['collectible_minor'])) ?></p>
-<div class="table-scroll" tabindex="0" aria-label="账单构成明细"><table><thead><tr><th scope="col">账单行</th><th scope="col">来源账期</th><th scope="col">项目</th><th scope="col">原用量号</th><th scope="col">计费数量</th><th scope="col">金额</th><th scope="col">价格版本</th></tr></thead><tbody>
-<?php foreach ($bill['lines'] as $line): ?><tr><td><?= e($line['id']) ?></td><td><?= e($line['origin_period']) ?></td>
-<td><?= e(['fixed'=>'固定费','overage'=>'超量费','adjustment'=>'跨期调整'][$line['kind']]) ?></td><td><?= e($line['usage_id']) ?></td>
-<td><?= e($line['quantity']) ?></td><td><?= e($money($line['amount_minor'])) ?></td><td>#<?= e($line['plan_id']) ?> / <?= e($line['rate_rev']) ?></td></tr><?php endforeach; ?></tbody></table></div>
+<ul aria-label="账单构成">
+<?php foreach ($kinds as $kind => $label): $amount = array_sum(array_column($groups[$kind], 'amount_minor')); ?>
+    <li><?php if ($groups[$kind] === []): ?><?= e($label) ?> <?= e($money($amount)) ?>
+    <?php else: ?><a href="#billing-lines-<?= e($kind) ?>"><?= e($label) ?> <?= e($money($amount)) ?></a><?php endif; ?></li>
+<?php endforeach; ?>
+</ul>
+<?php foreach ($groups as $kind => $lines): if ($lines === []) { continue; } ?>
+    <h3 id="billing-lines-<?= e($kind) ?>" tabindex="-1"><?= e($kinds[$kind]) ?>明细</h3>
+    <div class="table-scroll" tabindex="0" aria-labelledby="billing-lines-<?= e($kind) ?>"><table>
+        <thead><tr><th scope="col">账单行</th><th scope="col">来源账期</th><th scope="col">项目</th><th scope="col">原用量号</th>
+            <th scope="col">计费数量</th><th scope="col">金额</th><th scope="col">价格版本</th>
+            <?php if ($kind === 'overage'): ?><th scope="col">争议</th><?php endif; ?></tr></thead>
+        <tbody>
+        <?php foreach ($lines as $line): $disputeId = $kind === 'overage' ? ($disputesByUsage[$line['usage_id']] ?? null) : null; ?>
+            <tr><td><?= e($line['id']) ?></td><td><?= e($line['origin_period']) ?></td><td><?= e($kinds[$kind]) ?></td>
+                <td><?= e($line['usage_id']) ?></td><td><?= e($line['quantity']) ?></td><td><?= e($money($line['amount_minor'])) ?></td>
+                <td>#<?= e($line['plan_id']) ?> / <?= e($line['rate_rev']) ?></td>
+                <?php if ($kind === 'overage'): ?><td><?php if ($disputeId !== null): ?><a id="billing-dispute-link-<?= e($disputeId) ?>"
+                    href="#billing-dispute-<?= e($disputeId) ?>">争议 #<?= e($disputeId) ?></a><?php else: ?>—<?php endif; ?></td><?php endif; ?></tr>
+        <?php endforeach; ?>
+        </tbody>
+    </table></div>
+<?php endforeach; ?>
 <?php foreach ($bill['credits'] as $credit): ?><p>调整 #<?= e($credit['id']) ?> · 用量 #<?= e($credit['usage_id']) ?> · 减少 <?= e($credit['units']) ?> · <?= e($credit['reason']) ?></p><?php endforeach; ?>
-<?php foreach ($bill['disputes'] as $case): ?><p>争议 #<?= e($case['id']) ?> · <?= e(['open'=>'待复核','held'=>'继续冻结','credited'=>'已抵扣','denied'=>'驳回'][$case['state']]) ?> · <?= e($case['reason']) ?> · <?= e($case['decision_reason']) ?></p>
+<?php foreach ($bill['disputes'] as $case): ?>
+<section aria-labelledby="billing-dispute-<?= e($case['id']) ?>">
+<h3 id="billing-dispute-<?= e($case['id']) ?>" tabindex="-1">争议 #<?= e($case['id']) ?></h3>
+<p><?= e($disputeStates[$case['state']]) ?> · 用量 #<?= e($case['usage_id']) ?> · <?= e($case['units']) ?> 单位</p>
+<p><?= in_array($case['state'], ['open','held'], true) ? '冻结金额' : '原争议金额' ?> <?= e($money($case['disputed_minor'])) ?></p>
+<p>申诉原因 <?= e($case['reason']) ?></p>
+<?php if ($case['decision_reason'] !== null): ?><p>复核依据 <?= e($case['decision_reason']) ?></p><?php endif; ?>
+<?php if ($finance): ?><p>处理人 <?= $case['decided_by'] === null ? '待财务复核' : e($case['reviewer_name'] . ' #' . $case['decided_by']) ?></p><?php endif; ?>
 <?php if ($finance && in_array($case['state'],['open','held'],true)) {
     formPanel('处理争议 #'.$case['id'],$csrf,'dispute.decide','保存决定',static function (): void {
         selectField('decision','处理结果',['held'=>'冻结争议金额','credited'=>'批准冲减用量','denied'=>'驳回争议']);field('reason','复核依据');
     },$ref+['dispute_id'=>$case['id'],'dispute_rev'=>$case['revision']]);
-} endforeach; ?>
+} ?>
+<?php if (in_array($case['usage_id'], $overageUsages, true)): ?>
+        <a class="pager" href="#billing-dispute-link-<?= e($case['id']) ?>">返回账单行</a>
+<?php endif; ?>
+</section>
+<?php endforeach; ?>
 <?php foreach ($bill['payments'] as $payment): ?><p>到账 <?= e($payment['received_on']) ?> · <?= e($payment['receipt_no']) ?> · <?= e($money($payment['amount_minor'])) ?></p><?php endforeach; ?></section>
 <?php
 if ($actor->has($chosen,'manager','service')) {

@@ -119,15 +119,17 @@ $billingOps->execute($admin,$billing,'subscription.viewer','revoke',['id'=>$subs
 same(404,$customer->call($page)['code'],'Revocation removes detail on the existing session');
 $billingOps->execute($admin,$billing,'subscription.viewer','restore',['id'=>$subscription,'user_id'=>$customerId,'allowed'=>true]);
 $clients = [];
+$billingLogins = [];
 foreach (['service','finance'] as $role) {
     $login = $role.'.billing.'.$tag.'@example.test';
-    $uid = $identity->addUser($admin,$role,$login,$password);
+    $uid = $identity->addUser($admin,$role === 'finance' ? '测试财务吴澄' : $role,$login,$password);
     $identity->membership($admin,$billing,$uid,$role,true);
     if ($role === 'service') {
         $billingOps->execute($admin,$billing,'service.grant','grant-agent',['agreement_id'=>$fixture['agreement'],'user_id'=>$uid,'allowed'=>true]);
     }
     $clients[$role] = new WorkbenchClient($base);
     $clients[$role]->login($login,$password);
+    $billingLogins[$role] = ['email' => $login, 'id' => $uid];
 }
 $additional = json_decode($meter->json($route,array_replace($event,['units'=>110,'event_id'=>'E83','occurred_at'=>'2027-03-12T12:00:00Z']),'last110')['body'],true,flags:JSON_THROW_ON_ERROR);
 $post = static function (WorkbenchClient $who,string $action,array $fields,string $key) use ($billing): array {
@@ -144,12 +146,29 @@ $march = $bill['statement_id'];
 $ref = ['id'=>$march,'version'=>$bill['statement_rev']];
 $over = array_values(array_filter($get($finance,$march)['lines'],fn($line)=>$line['kind']==='overage'))[0];
 same([4000,20,$additional['usage_id']],[$over['amount_minor'],$over['quantity'],$over['usage_id']],'120 total units yield 40 currency units above quota');
+$checkBillBrowser = static function (string $stage, array $data = []) use ($base, $page, $password, $billingLogins, $ref, $over): void {
+    if (!$output = getenv('CRM_TEST_BILL_REVIEW_EVIDENCE')) {
+        return;
+    }
+    $fixture = json_encode($data + ['url' => $base, 'page' => $page, 'password' => $password,
+        'finance' => $billingLogins['finance'], 'statement' => $ref, 'overage' => $over], JSON_THROW_ON_ERROR);
+    $process = proc_open(['node', __DIR__ . '/bill-review-browser.cjs', $stage, $output],
+        [0 => STDIN, 1 => STDOUT, 2 => STDERR], $pipes, dirname(__DIR__), getenv() + ['CRM_BROWSER_BILL' => $fixture]);
+    same(0, is_resource($process) ? proc_close($process) : -1, 'Finance statement ' . $stage . ' browser acceptance');
+};
+$checkBillBrowser('review');
 same(200,$post($finance,'billing.lock',$ref+['digest'=>$bill['digest']],'lock-mar')[0],'Finance locks March');
 $dispute = $post($agent,'dispute.raise',$ref+['line_id'=>$over['id'],'units'=>5,'reason'=>'核实五次重复调用'],'dispute')[1]['result'];
 $decision = $ref+['dispute_id'=>$dispute['dispute_id'],'dispute_rev'=>1,'decision'=>'held','reason'=>'等待服务端复核'];
 same(403,$post($agent,'dispute.decide',$decision,'invalid-decision')[0],'Service cannot decide its own dispute');
 same(200,$post($finance,'dispute.decide',$decision,'hold')[0],'Finance holds disputed units');
 same(1000,$get($finance,$march)['disputed_minor'],'Only ten currency units frozen');
+$heldDispute = $get($finance, $march)['disputes'][0];
+same(['测试财务吴澄', $billingLogins['finance']['id']], [$heldDispute['reviewer_name'], $heldDispute['decided_by']],
+    'Finance can resolve reviewer identity from a held dispute.');
+same(false, array_key_exists('reviewer_name', $get($customer, $march)['disputes'][0]),
+    'A granted subscriber does not receive the internal reviewer name.');
+$checkBillBrowser('held', ['dispute' => $dispute['dispute_id']]);
 same(409,$post($finance,'billing.payment',$ref+['amount'=>'140','received_on'=>'2027-04-01','receipt_no'=>'BANK-ONE'],'bank-block')[0],'Collection of held amount rejected');
 same(200,$post($finance,'billing.payment',$ref+['amount'=>'130','received_on'=>'2027-04-01','receipt_no'=>'BANK-ONE'],'bank-130')[0],'Undisputed balance can be settled');
 same(13000,$get($finance,$march)['paid_minor'],'Bank receipt stored in minor units');
@@ -160,6 +179,7 @@ $april = $post($finance,'billing.draft',['id'=>$subscription,'period'=>'2027-04'
 $aprilId = $april['statement_id'];
 same(9000,$april['total_minor'],'April fixed fee 100 minus credit 10');
 $post($finance,'billing.lock',['id'=>$aprilId,'version'=>$april['statement_rev'],'digest'=>$april['digest']],'lock-apr');
+$checkBillBrowser('adjustment', ['adjustment' => $aprilId]);
 same(404,$meter->call("/api.php?company=$billing&resource=statement&id=$march")['code'],'Meter role cannot read billing records');
 $seenCredits = [];
 foreach (['service'=>$agent,'finance'=>$finance,'subscriber'=>$customer] as $role=>$reader) {
