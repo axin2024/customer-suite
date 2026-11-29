@@ -6,6 +6,7 @@ use CustomerSuite\Access;
 use CustomerSuite\Contacts;
 use CustomerSuite\Operations;
 use CustomerSuite\SubscriptionRenewals;
+use CustomerSuite\UsageEvents;
 
 require __DIR__.'/SubscriptionFixture.php';
 $db->run("SET timestamp = UNIX_TIMESTAMP('2027-03-01 00:00:00')");
@@ -49,6 +50,24 @@ $page = "/?company=$billing&view=subscriptions&id=$subscription&date=2027-03-01"
 $inbox = $meter->call($page);
 same(200,$inbox['code'],'Meter opens a dated subscription in the workbench');
 same(true,str_contains($inbox['body'],'待核查差异') && str_contains($inbox['body'],'E82'),'Operator can see persisted event discrepancy in the UI');
+$group = $meter->call($page.'&usage_day=2027-02-28&usage_source=S1&usage_event=E82&disposition=conflict');
+same(true,str_contains($group['body'],'已入账 1 · 重复投递 2 · 差异 1'),'Conflict filter retains the original accepted and duplicate counts for the same source event');
+same(true,str_contains($group['body'],'计费期间 2027-03'),'Receipt preserves the billing period when UTC occurrence and billing date differ');
+foreach (['usage_day=2027-03-01','usage_source=s1'] as $otherFilter) {
+    same(true,str_contains($meter->call($page.'&'.$otherFilter)['body'],'没有符合条件的来源事件'), 'The group filter matches UTC day and the exact case-sensitive source');
+}
+$receiptPath = $page.'&receipt_source=S1&receipt_event=E82';
+same(404,$meter->call($page.'&receipt_source=S1&receipt_event=Other')['code'],'Receipt lookup cannot open an event outside the selected subscription');
+if ($usageEvidence = getenv('CRM_TEST_USAGE_BROWSER_EVIDENCE')) {
+    $process = proc_open(['node',__DIR__.'/subscription-usage-browser.cjs',$usageEvidence], [0=>['pipe','r'],1=>STDOUT,2=>STDERR], $pipes, null,
+        getenv()+['CRM_BROWSER_EMAIL'=>$meterEmail,'CRM_BROWSER_PASSWORD'=>$password,'CRM_BROWSER_SUBSCRIPTION_PATH'=>$page,
+            'CRM_BROWSER_USAGE_ID'=>(string)$accepted['usage_id']]);
+    if (!is_resource($process)) {
+        throw new RuntimeException('Could not start usage receipt browser test');
+    }
+    fclose($pipes[0]);
+    same(0,proc_close($process),'Desktop and phone meter can filter and expand the four linked receipts');
+}
 $clientEmail = 'subscriber.'.$tag.'@example.test';
 $customerId = $identity->addUser($admin,'客户管理员',$clientEmail,$password);
 $identity->membership($admin,$billing,$customerId,'subscriber',true);
@@ -272,5 +291,28 @@ $billingOps->execute($admin,$billing,'pilot.change','stop',['version'=>1,'state'
 same(409,$meter->json($route,array_replace($event,['event_id'=>'E84']),'after-stop')['code'],'Draining stops first-time metering');
 same($accepted['usage_id'],json_decode($meter->json($route,$event,'first')['body'],true,flags:JSON_THROW_ON_ERROR)['usage_id'],'Prior receipt survives draining');
 same(true,str_contains($finance->call("/export.php?company=$billing&kind=billing-open")['body'],'usage_conflict'),'Open conflict export includes held item');
-same(200,$post($meter,'usage.review',['id'=>$subscription,'attempt_id'=>$conflict['attempt_id'],'reason'=>'使用 S1 的原始事件，拒绝修改数量'],'review')[0],'Operator can drain earlier conflict');
+$reviewPath = $receiptPath.'&usage_source=S1&disposition=conflict';
+$review = $meter->call($reviewPath,'POST',http_build_query(['csrf'=>$meter->csrf,'action'=>'usage.review','request_key'=>'review',
+    'data'=>['id'=>$subscription,'attempt_id'=>$conflict['attempt_id'],'reason'=>'使用 S1 的原始事件，拒绝修改数量']]),
+    ['Content-Type: application/x-www-form-urlencoded']);
+same(303,$review['code'],'Operator can drain earlier conflict from the grouped workbench');
+same(true,in_array('Location: '.$page.'&disposition=conflict&usage_source=S1&receipt_source=S1&receipt_event=E82#usage-event-result',$review['headers'],true),
+    'Review returns to the same filtered receipt');
 same(false,str_contains($finance->call("/export.php?company=$billing&kind=billing-open")['body'],'usage_conflict'),'Resolved conflict no longer outstanding');
+same(true,str_contains($meter->call($receiptPath)['body'],'核查结论 使用 S1 的原始事件，拒绝修改数量'),'Reopening the original group preserves the conflict review');
+
+$usageView = new UsageEvents($db);
+$meterActor = new Access($db,$user);
+for ($number = 1; $number <= 51; $number++) {
+    rejects(409,fn()=>$usageView->ingest($meterActor,$billing,$subscription,'first',
+        array_replace($event,['source'=>'paging','event_id'=>'same-time-'.$number])),'Reused request key keeps a distinct unmatched conflict');
+}
+$usageFilters = ['usage_source'=>'paging','usage_day'=>'2027-02-28','disposition'=>'conflict'];
+$firstUsagePage = $usageView->workbench($meterActor,$billing,$subscription,$usageFilters);
+$lastUsagePage = $usageView->workbench($meterActor,$billing,$subscription,$usageFilters+$firstUsagePage['next']);
+same(array_map(fn($number)=>'same-time-'.$number,range(51,1)),array_column([...$firstUsagePage['events'],...$lastUsagePage['events']],'source_event_id'),
+    'Equal occurrence timestamps use the original attempt ID as a stable descending tie-break');
+same([50,1,[]],[count($firstUsagePage['events']),count($lastUsagePage['events']),$lastUsagePage['next']],
+    'Each source event appears on one page only');
+same([null,null],[$lastUsagePage['events'][0]['usage_id'],$lastUsagePage['events'][0]['billing_period']],
+    'An unmatched conflict cannot acquire a usage ID or billing period');

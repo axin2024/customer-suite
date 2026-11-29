@@ -23,9 +23,9 @@ final class WebResponse
         exit;
     }
 
-    public static function redirect(array $query = []): never
+    public static function redirect(array $query = [], string $fragment = ''): never
     {
-        header('Location: /' . ($query === [] ? '' : '?' . http_build_query($query)), true, 303);
+        header('Location: /' . ($query === [] ? '' : '?' . http_build_query($query)) . ($fragment === '' ? '' : '#' . rawurlencode($fragment)), true, 303);
         exit;
     }
 }

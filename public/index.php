@@ -124,6 +124,16 @@ try {
             $back['id'] = $_SESSION['flash']['result']['subscription_id'];
             $back['statement'] = $_SESSION['flash']['result']['statement_id'];
         }
+        if ($action === 'usage.review') {
+            foreach (['disposition','usage_day','usage_source','usage_event','usage_before_at','usage_before_id','receipt_source','receipt_event','receipt_before'] as $parameter) {
+                if (isset($query[$parameter]) && is_string($query[$parameter])) {
+                    $back[$parameter] = $query[$parameter];
+                }
+            }
+            if (isset($back['receipt_source'],$back['receipt_event'])) {
+                WebResponse::redirect($back, 'usage-event-result');
+            }
+        }
         WebResponse::redirect($back);
     }
     if ($actor !== null) {
@@ -168,8 +178,7 @@ try {
                 $result['statement'] = $statement;
             }
             if ($view === 'subscriptions' && isset($query['id']) && $actor->has($chosen,'manager','finance','meter')) {
-                $result['attempts'] = (new CustomerSuite\UsageEvents($db))->history($actor,$chosen,$result['subscription_id'],
-                    $query['disposition'] ?? 'conflict',isset($query['before']) ? Input::id($query['before']) : PHP_INT_MAX)['items'];
+                $result['usage'] = (new CustomerSuite\UsageEvents($db))->workbench($actor,$chosen,$result['subscription_id'],$query);
             }
             if ($view === 'batches' && !isset($query['id'])) {
                 $result['kinds'] = (new BatchJobs($db))->availableKinds($actor, $chosen);

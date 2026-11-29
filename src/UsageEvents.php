@@ -92,6 +92,66 @@ final class UsageEvents
             WHERE a.company_id=? AND a.subscription_id=? AND a.disposition=? AND a.id<? ORDER BY a.id DESC LIMIT 50',[$company,$subscription,$disposition,$before])];
     }
 
+    public function workbench(Access $actor, int $company, int $subscription, array $query): array
+    {
+        $actor->allow($company,'manager','meter','finance');
+        (new Subscriptions($this->db))->subject($company,$subscription);
+        $status = Input::choice($query['disposition'] ?? 'all','受理结果',['all','accepted','duplicate','conflict']);
+        $filters = ['disposition'=>$status];
+        $where = ['a.company_id=?','a.subscription_id=?'];
+        $params = [$company,$subscription];
+        foreach (['usage_source'=>['a.event_source','来源',64], 'usage_event'=>['a.source_event_id','事件号',128]] as $key=>[$column,$label,$length]) {
+            if (($query[$key] ?? '') !== '') {
+                $filters[$key] = Input::key($query[$key],$label,$length);
+                $where[] = "$column=?";
+                $params[] = $filters[$key];
+            }
+        }
+        if (($query['usage_day'] ?? '') !== '') {
+            $filters['usage_day'] = Input::date($query['usage_day']);
+            $where[] = 'a.event_occurred_at>=? AND a.event_occurred_at<=?';
+            array_push($params,$filters['usage_day'].' 00:00:00.000000',$filters['usage_day'].' 23:59:59.999999');
+        }
+        $having = [];
+        if ($status !== 'all') {
+            $having[] = 'SUM(a.disposition=?)>0';
+            $params[] = $status;
+        }
+        if (isset($query['usage_before_at'],$query['usage_before_id'])) {
+            $at = Input::instant($query['usage_before_at']);
+            $before = Input::id($query['usage_before_id']);
+            $having[] = '(MAX(a.event_occurred_at)<? OR (MAX(a.event_occurred_at)=? AND MAX(a.id)<?))';
+            array_push($params,$at,$at,$before);
+        }
+        $events = $this->db->rows("SELECT a.event_source,a.source_event_id,MAX(a.event_occurred_at) occurred_at,MAX(a.id) last_attempt,
+            CAST(SUM(a.disposition='accepted') AS UNSIGNED) accepted,CAST(SUM(a.disposition='duplicate') AS UNSIGNED) duplicate,
+            CAST(SUM(a.disposition='conflict') AS UNSIGNED) conflict,MAX(u.id) usage_id,MAX(u.billing_period) billing_period
+            FROM usage_attempts a LEFT JOIN subscription_usage u ON u.company_id=a.company_id AND u.id=a.usage_id AND u.subscription_id=a.subscription_id
+            WHERE ".implode(' AND ',$where).' GROUP BY a.event_source,a.source_event_id'.($having ? ' HAVING '.implode(' AND ',$having) : '').
+            ' ORDER BY occurred_at DESC,last_attempt DESC LIMIT 51',$params);
+        $rows = array_slice($events,0,50);
+        $last = end($rows);
+        $next = count($events)>50 ? ['usage_before_at'=>str_replace(' ','T',$last['occurred_at']).'Z','usage_before_id'=>$last['last_attempt']] : [];
+        $selected = null;
+        if (isset($query['receipt_source'],$query['receipt_event'])) {
+            $source = Input::key($query['receipt_source'],'来源',64);
+            $event = Input::key($query['receipt_event'],'事件号',128);
+            $before = isset($query['receipt_before']) ? Input::id($query['receipt_before']) : PHP_INT_MAX;
+            $attempts = $this->db->rows('SELECT a.id,a.request_key,a.disposition,a.event_occurred_at,a.payload,a.created_at,
+                u.id usage_id,u.billing_period,r.reviewer_id,r.reason FROM usage_attempts a
+                LEFT JOIN subscription_usage u ON u.company_id=a.company_id AND u.id=a.usage_id AND u.subscription_id=a.subscription_id
+                LEFT JOIN usage_conflict_reviews r ON r.company_id=a.company_id AND r.attempt_id=a.id
+                WHERE a.company_id=? AND a.subscription_id=? AND a.event_source=? AND a.source_event_id=? AND a.id<?
+                ORDER BY a.id DESC LIMIT 51',[$company,$subscription,$source,$event,$before]);
+            if (!$attempts && !isset($query['receipt_before'])) {
+                throw new BusinessError('未找到该来源事件。',404);
+            }
+            $items = array_slice($attempts,0,50);
+            $selected = ['source'=>$source,'event'=>$event,'items'=>$items,'next_before'=>count($attempts)>50 ? end($items)['id'] : null];
+        }
+        return ['filters'=>$filters,'events'=>$rows,'next'=>$next,'selected'=>$selected];
+    }
+
     public function review(Access $actor,int $company,array $data): array
     {
         $actor->allow($company,'manager','meter');

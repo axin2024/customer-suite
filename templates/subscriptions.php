@@ -70,15 +70,7 @@ if ($actor->has($chosen,'manager')) {
         field('user_id','客户管理员账号编号','number'); selectField('allowed','授权',['1'=>'授予','0'=>'撤销']);
     },['id'=>$result['subscription_id']]);
 }
-if (isset($result['attempts'])): ?>
-<section class="panel table-panel"><h2>计量接收记录</h2>
-<?php foreach (['conflict'=>'待核查差异','accepted'=>'已入账','duplicate'=>'重复投递'] as $key=>$label): ?>
-<a href="<?= e(url($base+['disposition'=>$key,'date'=>$result['date']])) ?>"><?= e($label) ?></a><?php endforeach; ?>
-<div class="table-scroll" tabindex="0" aria-label="计量接收记录"><table><thead><tr><th scope="col">处理号</th><th scope="col">用量号</th><th scope="col">请求号</th><th scope="col">输入</th></tr></thead><tbody>
-<?php foreach ($result['attempts'] as $attempt): ?><tr><td><?= e($attempt['id']) ?></td><td><?= e($attempt['usage_id']) ?></td><td><?= e($attempt['request_key']) ?></td><td><?= e($attempt['payload']) ?>
-<?php if ($attempt['reviewer_id']!==null): ?> · 核查结论 <?= e($attempt['reason']) ?>
-<?php elseif ($attempt['disposition']==='conflict' && $actor->has($chosen,'manager','meter')):
-    formPanel('处理差异',$csrf,'usage.review','确认保留原始用量',static fn()=>field('reason','核查结论'),['id'=>$result['subscription_id'],'attempt_id'=>$attempt['id']]);
-endif; ?></td></tr><?php endforeach; ?>
-</tbody></table></div><?php if (count($result['attempts'])===50): ?><a href="<?= e(url($base+['disposition'=>$query['disposition']??'conflict','before'=>end($result['attempts'])['id'],'date'=>$result['date']])) ?>">更早记录</a><?php endif; ?></section>
-<?php endif; endif; ?>
+if (isset($result['usage'])) {
+    require __DIR__.'/subscription-usage.php';
+}
+endif; ?>
