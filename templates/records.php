@@ -137,6 +137,9 @@ $rowsTable = static function (array $rows, array $providedColumns, ?string $link
         <?php $rowsTable([$result], $columns); ?>
     </section>
     <?php if ($view === 'accounts'): ?>
+        <?php if ($manager && ($result['state'] !== 'merged' || isset($result['merge_preview']))): ?>
+            <?php require __DIR__ . '/account-merge-preview.php'; ?>
+        <?php endif; ?>
         <section class="panel table-panel"><h2>集团关系和主体标识</h2>
             <?php $rowsTable([$result], ['registration_ref' => '主体登记号', 'parent_company_id' => '集团所在公司',
                 'parent_id' => '集团档案编号', 'merged_into_id' => '当前主档']); ?>

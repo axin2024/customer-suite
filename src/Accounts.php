@@ -192,14 +192,8 @@ final class Accounts
             $source = $locked[$sourceId];
             self::checkVersion($target, $targetVersion);
             self::checkVersion($source, $sourceVersion);
-            if ($target['state'] === 'merged' || $source['state'] === 'merged') {
-                throw new BusinessError('档案已发生归并，请重新选择当前主档。', 409);
-            }
-            if ($target['registration_ref'] === null || $target['registration_ref'] !== $source['registration_ref']) {
-                throw new BusinessError('识别证据不足：登记号缺失或不同，同名不足以判断为同一主体。', 409);
-            }
-            if ((int) $target['parent_id'] === $sourceId || (int) $source['parent_id'] === $targetId) {
-                throw new BusinessError('存在直接集团关系，请先核对主体层级。', 409);
+            if (($reason = self::mergeBlockReason($target, $source)) !== null) {
+                throw new BusinessError($reason, 409);
             }
             $this->db->run('UPDATE account_aliases SET account_id = ? WHERE company_id = ? AND account_id = ?', [$targetId, $companyId, $sourceId]);
             $this->db->run('UPDATE contacts SET account_id = ?,version = version + 1 WHERE company_id = ? AND account_id = ?', [$targetId, $companyId, $sourceId]);
@@ -213,6 +207,51 @@ final class Accounts
             $this->audit->record($actor, $companyId, 'account', $targetId, $targetVersion + 1, 'account.merge.accept', $history);
             return ['id' => $targetId, 'version' => $targetVersion + 1, 'source_id' => $sourceId];
         });
+    }
+
+    public function mergePreview(Access $actor, int $companyId, int $targetId, int $sourceId): array
+    {
+        $actor->allow($companyId, 'manager');
+        if ($targetId === $sourceId) {
+            throw new BusinessError('请选择两份不同的客户档案。');
+        }
+        $target = $this->account($companyId, $targetId);
+        $source = $this->account($companyId, $sourceId);
+        return ['target' => $this->mergeSide($companyId, $target), 'source' => $this->mergeSide($companyId, $source),
+            'blocked' => self::mergeBlockReason($target, $source)];
+    }
+
+    private static function mergeBlockReason(array $target, array $source): ?string
+    {
+        if ($target['state'] === 'merged' || $source['state'] === 'merged') {
+            return '档案已发生归并，请重新选择当前主档。';
+        }
+        if ($target['registration_ref'] === null || $target['registration_ref'] !== $source['registration_ref']) {
+            return '识别证据不足：登记号缺失或不同，同名不足以判断为同一主体。';
+        }
+        if ((int) $target['parent_id'] === (int) $source['id'] || (int) $source['parent_id'] === (int) $target['id']) {
+            return '存在直接集团关系，请先核对主体层级。';
+        }
+        return null;
+    }
+
+    private function mergeSide(int $companyId, array $account): array
+    {
+        $id = (int) $account['id'];
+        return [
+            'account' => $account,
+            'counts' => $this->db->row('SELECT
+                (SELECT COUNT(*) FROM contacts WHERE company_id = ? AND account_id = ?) AS contacts,
+                (SELECT COUNT(*) FROM account_aliases WHERE company_id = ? AND account_id = ?) AS aliases',
+                [$companyId, $id, $companyId, $id]),
+            'opportunities' => $this->db->rows('SELECT id,title,stage FROM opportunities WHERE company_id = ? AND account_id = ?
+                ORDER BY id DESC LIMIT 5', [$companyId, $id]),
+            'agreements' => $this->db->rows('SELECT id,reference_no,state FROM agreements WHERE company_id = ? AND account_id = ?
+                ORDER BY id DESC LIMIT 5', [$companyId, $id]),
+            'timeline' => $this->db->rows("SELECT e.action,e.occurred_at,u.display_name AS actor_name
+                FROM audit_events e JOIN users u ON u.id = e.actor_id
+                WHERE e.company_id = ? AND e.kind = 'account' AND e.object_id = ? ORDER BY e.id DESC LIMIT 6", [$companyId, $id]),
+        ];
     }
 
     public function detail(Access $actor, int $companyId, int $id, int $after = 0): array

@@ -180,6 +180,10 @@ try {
             }
             if ($view === 'accounts' && isset($query['id'])) {
                 $result['contacts'] = (new Queries($db))->read($actor, $chosen, 'contacts', ['id' => $query['id']])['items'];
+                if (isset($query['merge_source'])) {
+                    $result['merge_preview'] = (new CustomerSuite\Accounts($db))->mergePreview($actor, $chosen,
+                        $result['id'], Input::id($query['merge_source'], '被归并档案编号'));
+                }
             }
             if ($view === 'renewals' && isset($query['id'])) {
                 $outreach = new Outreach($db);

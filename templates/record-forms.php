@@ -49,10 +49,6 @@ if ($view === 'accounts' && $detail && ($manager || ($sales && $owned)) && $resu
             field('owner_id', '负责销售编号', 'number', false);
             selectField('state', '客户状态', ['active' => '正常', 'frozen' => '冻结'], false);
         }, $idVersion);
-        formPanel('归并重复客户', $csrf, 'account.merge', '执行归并', static function (): void {
-            field('source_id', '被归并档案编号', 'number');
-            field('source_version', '被归并档案版本', 'number');
-        }, $idVersion);
     }
 }
 

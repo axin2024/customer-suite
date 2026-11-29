@@ -57,6 +57,15 @@ h2 { font-size: 1.07rem; margin-bottom: 11px; }
 .notice { border: 1px solid #8cc8b4; color: #124c41; background: #e7f8ef; padding: 11px 15px; margin-bottom: 15px; border-radius: 8px; }
 .notice.error { border-color: #d9938a; color: #702a25; background: #fff2ef; }
 .table-panel, .form-panel { margin: 0 0 14px; padding: 15px 17px; }
+.account-merge-select { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; }
+.account-merge-compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 12px; margin: 14px 0; }
+.account-merge-side { min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
+.account-merge-side h3 { margin: 0 0 10px; }
+.account-merge-side h4 { margin: 15px 0 5px; }
+.account-merge-side dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; }
+.account-merge-side dt { color: var(--muted); }
+.account-merge-side dd { margin: 0; }
+.account-merge-side ul, .account-merge-side ol { padding-inline-start: 20px; margin-block: 5px 10px; }
 .table-scroll { overflow-x: auto; }
 table { width: 100%; text-align: left; border-collapse: collapse; white-space: nowrap; }
 th, td { padding: 9px 11px; border-bottom: 1px solid var(--line); }

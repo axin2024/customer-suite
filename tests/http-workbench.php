@@ -459,8 +459,52 @@ same($reviewLeadId, json_decode($delegatedReceipt['body'], true, flags: JSON_THR
 same($reviewPeerId, $db->row('SELECT decided_by FROM agreement_versions WHERE company_id = ? AND agreement_id = ? AND revision = 2',
     [$a, $agreement['id']])['decided_by'], 'The approved revision records the real signer of the review.');
 
+$mergeTarget = $accounts->create($actor, $a, ['name' => '归并验收保留主体', 'registration_ref' => 'REG-' . $tag]);
+$mergeSource = $accounts->create($actor, $a, ['name' => '归并验收历史主体', 'registration_ref' => 'REG-' . $tag]);
+$mergeMismatch = $accounts->create($actor, $a, ['name' => '归并验收历史主体', 'registration_ref' => 'DIFFERENT-' . $tag]);
+$sourceVersion = $accounts->addAlias($actor, $a, $mergeSource['id'], 1, 'legacy', 'merge-' . $tag)['version'];
+$movedContact = $contacts->save($actor, $a, $mergeSource['id'], ['name' => '历史主体联系人', 'job_title' => '采购经理']);
+$targetDeal = $opportunities->create($actor, $a, ['account_id' => $mergeTarget['id'], 'title' => '保留主体设备询价',
+    'currency' => 'CNY', 'amount' => '1000.00', 'expected_close' => $nextMonth]);
+$sourceDeal = $opportunities->create($actor, $a, ['account_id' => $mergeSource['id'], 'title' => '历史主体维护商机',
+    'currency' => 'CNY', 'amount' => '1200.00', 'expected_close' => $nextMonth]);
+$mergeTargetPath = $path . '&id=' . $mergeTarget['id'];
+$mergePath = $mergeTargetPath . '&merge_source=' . $mergeSource['id'];
+$mergePage = $client->call($mergePath);
+same(200, $mergePage['code'], 'A manager can preview both company-scoped records.');
+same(true, str_contains($mergePage['body'], '保留主体设备询价') && str_contains($mergePage['body'], '历史主体维护商机'), 'Both preview sides show their own opportunity activity.');
+same('active', $accounts->find($actor, $a, $mergeSource['id'])['state'], 'Preview does not execute the merge.');
+same(404, $client->call($mergeTargetPath . '&merge_source=' . $sisterAccount['id'])['code'], 'Preview does not resolve a foreign-company account.');
+$mismatchPage = $client->call($mergeTargetPath . '&merge_source=' . $mergeMismatch['id']);
+same(true, str_contains($mismatchPage['body'], '识别证据不足') && !str_contains($mismatchPage['body'], '确认归并'), 'Same-name, different registration families cannot be confirmed.');
+if ($browserEvidence = getenv('CRM_TEST_MERGE_BROWSER_EVIDENCE')) {
+    $launch = proc_open(['node', __DIR__ . '/account-merge-browser.cjs', $browserEvidence],
+        [0 => ['pipe', 'r'], 1 => STDOUT, 2 => STDERR], $browserPipes, __DIR__, getenv() + [
+            'CRM_BROWSER_EMAIL' => $email, 'CRM_BROWSER_PASSWORD' => $password, 'CRM_BROWSER_MERGE_PATH' => $mergeTargetPath,
+            'CRM_BROWSER_MERGE_SOURCE' => (string) $mergeSource['id'], 'CRM_BROWSER_MERGE_MISMATCH' => (string) $mergeMismatch['id'],
+        ]);
+    same(true, is_resource($launch), 'Chrome merge proof launches.');
+    fclose($browserPipes[0]);
+    same(0, proc_close($launch), 'Desktop and phone show the right activity and identity on each side of merge.');
+}
+$freshSourceVersion = $accounts->addAlias($actor, $a, $mergeSource['id'], $sourceVersion, 'manual', 'revision-' . $tag)['version'];
+$mergeFields = ['id' => $mergeTarget['id'], 'version' => 1, 'source_id' => $mergeSource['id'], 'source_version' => $sourceVersion];
+$confirmMerge = static fn (array $fields, string $key): array => $client->call($mergePath, 'POST',
+    http_build_query(['action' => 'account.merge', 'csrf' => $client->csrf, 'request_key' => $key, 'data' => $fields]),
+    ['Content-Type: application/x-www-form-urlencoded']);
+same(409, $confirmMerge($mergeFields, 'stale-preview-' . $tag)['code'], 'Updating the source invalidates a previously displayed version.');
+same('active', $accounts->find($actor, $a, $mergeSource['id'])['state'], 'A stale confirmation moves no source records.');
+$mergeFields['source_version'] = $freshSourceVersion;
+$merged = $confirmMerge($mergeFields, 'confirmed-preview-' . $tag);
+same(303, $merged['code'], 'The reviewed versions can be confirmed.');
+same(true, in_array('Location: ' . $mergeTargetPath, $merged['headers'], true), 'Confirmation returns to the retained account.');
+same($movedContact['id'], $contacts->forAccount($actor, $a, $mergeTarget['id'])[0]['id'], 'Existing contact moved to the retained account.');
+same($mergeSource['id'], $opportunities->detail($actor, $a, $sourceDeal['id'])['account_id'], 'The historical opportunity retains its original account.');
+same($mergeTarget['id'], $opportunities->detail($actor, $a, $targetDeal['id'])['account_id'], 'The retained opportunity remains on its original account.');
+
 $identity->membership($admin, $a, $seller, 'manager', false);
 $client->login($email, $password);
+same(403, $client->call($mergePath)['code'], 'A seller cannot directly open the company-wide merge preview.');
 $sellerCsv = $client->call($csvPath . '&kind=agreement');
 same(200, $sellerCsv['code'], 'Sales can download a scoped historical contract report.');
 same(true, str_contains($sellerCsv['body'], 'SIGNED-' . $tag), 'CSV contains the legal contract owned by this seller.');
