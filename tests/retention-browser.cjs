@@ -192,17 +192,26 @@ async function main() {
     const result = { journeys, previews, currencies, unassignedCase: 404, unassignedBill: 404 };
     if (evidence) fs.writeFileSync(path.join(evidence, 'retention.json'), JSON.stringify(result, null, 2));
     console.log(JSON.stringify(result));
-    if (process.env.CRM_TEST_COLD_LOAD && evidence) {
-      const { measureColdLoads } = require(process.env.CRM_TEST_COLD_LOAD);
+    if (evidence && (process.env.CRM_TEST_VISUAL || process.env.CRM_TEST_COLD_LOAD)) {
       const context = await browser.newContext();
       const performancePage = await context.newPage();
       await login(performancePage, fixture.logins.owner);
       const storageState = await context.storageState();
       await context.close();
-      await measureColdLoads(browser, {
-        project: 'customer-suite', target: new URL(fixture.currencyBoard, fixture.url).href,
-        selector: '.retention-filters', output: path.join(evidence, 'cold-load.json'), storageState,
-      });
+      const target = new URL(fixture.currencyBoard, fixture.url).href;
+      if (process.env.CRM_TEST_VISUAL) {
+        const {captureVisualStates} = require(process.env.CRM_TEST_VISUAL);
+        await captureVisualStates(chromium, {
+          project: 'customer-suite', target, executablePath: process.env.CRM_TEST_CHROME,
+          output: path.join(evidence, 'visual'), content: '.retention-filters', control: '.retention-filters form button', storageState,
+        });
+      }
+      if (process.env.CRM_TEST_COLD_LOAD) {
+        const {measureColdLoads} = require(process.env.CRM_TEST_COLD_LOAD);
+        await measureColdLoads(browser, {
+          project: 'customer-suite', target, selector: '.retention-filters', output: path.join(evidence, 'cold-load.json'), storageState,
+        });
+      }
     }
   } finally {
     await browser.close();
