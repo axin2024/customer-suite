@@ -51,9 +51,27 @@ same('active',$read($b['subscription_id'],'2027-03-16')['state'],'Paid conversio
 same(100,$read($a['subscription_id'],'2027-04-30')['metrics'][0]['balance_units'],'Included quota available through last service day');
 same(0,$read($a['subscription_id'],'2027-05-01')['metrics'][0]['balance_units'],'No quota on exclusive end date');
 $write('plan.publish','april',['code'=>'TEAMS','previous_revision'=>1,'name'=>'协作订阅新版','effective_on'=>'2027-04-01','monthly_fee'=>'199.00',
-    'service_level'=>'critical','currency'=>'CNY','metrics'=>[['metric'=>'api_calls','included_units'=>250,'overage_fee'=>'3.00']]]);
+    'service_level'=>'critical','currency'=>'CNY','metrics'=>[['metric'=>'api_calls','included_units'=>250,'overage_fee'=>'3.00'],
+        ['metric'=>'exports','included_units'=>0,'overage_fee'=>'1.00']]]);
 $april = $read($a['subscription_id'],'2027-04-01');
 same([1,10000,100,200],[$april['entitlement_rev'],$april['monthly_minor'],$april['metrics'][0]['included_units'],$april['metrics'][0]['overage_minor']],'Contract retains signed price and quota');
+$simulation = ['plan'=>$east['plan_id'],'signed_on'=>'2027-04-01','service_company'=>$east['service_company_id'],
+    'service_account'=>$east['service_account_id'],'subscription'=>$a['subscription_id'],'balance_on'=>'2027-04-01'];
+$simulate = fn(array $query, ?Access $access = null): array => $queries->read($access ?? $admin,$company,'entitlement-simulation',$query);
+$comparison = $simulate($simulation);
+same([2,1,150],[$comparison['entitlement_rev'],$comparison['previous']['entitlement_rev'],$comparison['metrics'][0]['change_units']],
+    'Simulation compares the signed-date rate to the previous published revision');
+same([250,0,null],[$comparison['metrics'][0]['balance_units'],$comparison['metrics'][1]['balance_units'],$comparison['metrics'][1]['previous_units']],
+    'New opening shows full allowance, including zero, and distinguishes a newly added metric');
+same([1,100],[$comparison['actual']['entitlement_rev'],$comparison['actual']['metrics'][0]['balance_units']],
+    'The existing customer subscription retains the frozen original allowance');
+same(1,$simulate(array_replace($simulation,['signed_on'=>'2027-03-31','subscription'=>'']))['entitlement_rev'],
+    'R1 is effective up to the day before R2');
+rejects(404,fn()=>$simulate(array_replace($simulation,['subscription'=>$b['subscription_id']])),
+    'A subscription for a different customer cannot supply the balance');
+$localManager = new Access($db,$identity->addUser($admin,'产品经理','manager-'.$tag.'@example.test',$password));
+$identity->membership($admin,$company,$localManager->userId,'manager',true);
+rejects(404,fn()=>$simulate($simulation,$localManager),'A manager must be authorized for the service company as well');
 rejects(409,fn()=>$write('subscription.open','overlap',array_replace($east,['term_start'=>'2027-04-01'])),'Overlapping beneficiary term rejected');
 rejects(404,fn()=>$queries->read($admin,$f['branches'][0]['service_company_id'],'subscriptions',['id'=>$a['subscription_id'],'date'=>'2027-03-01']),'A subsidiary cannot query the billing ledger by ID');
 same(2,$db->row('SELECT COUNT(*) n FROM subscriptions WHERE agreement_id=?',[$f['agreement']])['n'],'Two beneficiaries produce exactly two subscriptions');
@@ -86,6 +104,9 @@ same($event['usage_id'],$also['usage_id'],'Concurrent metering returns one origi
 $dispositions = [$event['disposition'],$also['disposition']];
 sort($dispositions);
 same(['accepted','duplicate'],$dispositions,'Independent deliveries produce one accepted and one duplicate record');
+$metered = $simulate(array_replace($simulation,['balance_on'=>'2027-03-08']));
+same([250,120,0],[$metered['metrics'][0]['balance_units'],$metered['actual']['metrics'][0]['used_units'],$metered['actual']['metrics'][0]['balance_units']],
+    'The simulation is unchanged by actual consumption, while the existing allowance is exhausted');
 $march = $write('billing.draft','march',['id'=>$a['subscription_id'],'period'=>'2027-03']);
 same(14000,$march['total_minor'],'Monthly base 100 plus 20 excess units charged at 2');
 $locked = $write('billing.lock','lock-march',['id'=>$march['statement_id'],'version'=>$march['statement_rev'],'digest'=>$march['digest']]);

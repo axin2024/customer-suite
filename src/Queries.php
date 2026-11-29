@@ -25,6 +25,11 @@ final class Queries
                 : (new Subscriptions($this->db))->detail($actor,$company,$id,Input::date($query['date'] ?? gmdate('Y-m-d'))),
             'subscription-plan' => (new SubscriptionPlans($this->db))->onDate($actor, $company,
                 $id ?? throw new BusinessError('须指定套餐编号。'), Input::date($query['date'] ?? null)),
+            'entitlement-simulation' => (new SubscriptionPlans($this->db))->simulate($actor,$company,
+                Input::id($query['plan'] ?? null,'套餐编号'), Input::date($query['signed_on'] ?? null),
+                Input::id($query['service_company'] ?? $company,'服务法人编号'), Input::id($query['service_account'] ?? null,'服务客户编号'),
+                ($query['subscription'] ?? '') === '' ? null : Input::id($query['subscription'],'订阅编号'),
+                ($query['balance_on'] ?? '') === '' ? null : Input::date($query['balance_on'])),
             'accounts' => $id === null
                 ? (new Accounts($this->db))->list($actor, $company, Input::text($query['state'] ?? 'active', '客户状态', 20), $cursor)
                 : (new Accounts($this->db))->detail($actor, $company, $id, $after),

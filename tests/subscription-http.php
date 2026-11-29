@@ -37,11 +37,25 @@ if ($openingEvidence = getenv('CRM_TEST_OPENING_BROWSER_EVIDENCE')) {
 }
 $subscription = $billingOps->execute($admin,$billing,'subscription.open','activate',
     $opening)['result']['subscription_id'];
+$simulationRoute = '/api.php?'.http_build_query(['company'=>$billing,'resource'=>'entitlement-simulation','plan'=>$opening['plan_id'],
+    'signed_on'=>'2027-04-01','service_company'=>$opening['service_company_id'],'service_account'=>$opening['service_account_id'],
+    'subscription'=>$subscription,'balance_on'=>'2027-04-01']);
+if ($openingEvidence) {
+    $manager = new WorkbenchClient($base);
+    $manager->login($openingEmail,$password);
+    $result = $manager->call($simulationRoute);
+    same(200,$result['code'],'Product manager can read the simulation endpoint');
+    $simulation = json_decode($result['body'],true,flags:JSON_THROW_ON_ERROR);
+    same([2,250,1,100],[$simulation['entitlement_rev'],$simulation['metrics'][0]['balance_units'],
+        $simulation['actual']['entitlement_rev'],$simulation['actual']['metrics'][0]['balance_units']],
+        'HTTP simulation and frozen customer balance match the two versioned views');
+}
 $meterEmail = 'meter.'.$tag.'@example.test';
 $user = $identity->addUser($admin,'计量对接人',$meterEmail,$password);
 $identity->membership($admin,$billing,$user,'meter',true);
 $meter = new WorkbenchClient($base);
 $meter->login($meterEmail,$password);
+same(403,$meter->call($simulationRoute)['code'],'Meter role may read the original subscription but cannot simulate a new plan');
 $route = "/subscriptions/$subscription/usage-events?company=$billing";
 $event = ['source'=>'S1','event_id'=>'E82','occurred_at'=>'2027-02-28T16:00:00Z','units'=>10,'metric'=>'api_calls'];
 $first = $meter->json($route,$event,'first');

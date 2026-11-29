@@ -162,6 +162,14 @@ try {
             if ($view === 'handovers' && isset($result['delays'])) {
                 $result['delay_issues'] = (new CustomerSuite\DeliveryMilestones($db))->issuesForDelays($chosen, $result['id'], $result['delays']);
             }
+            if ($view === 'subscriptions' && !isset($query['id']) && isset($query['simulate'])) {
+                try {
+                    $result['simulation'] = (new Queries($db))->read($actor,$chosen,'entitlement-simulation',$query);
+                } catch (BusinessError $failure) {
+                    http_response_code($failure->status);
+                    $result['simulation_error'] = $failure->getMessage();
+                }
+            }
             if ($view === 'subscriptions' && isset($query['id'], $query['renewal_case'], $links['retention'])) {
                 $month = Input::text($query['month'] ?? gmdate('Y-m'), '最后服务月', 7);
                 SubscriptionTerms::month($month);

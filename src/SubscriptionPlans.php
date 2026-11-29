@@ -64,8 +64,57 @@ final class SubscriptionPlans
         if (!$rate) {
             throw new BusinessError('指定日期没有可用的套餐版本。', 404);
         }
-        $rate['metrics'] = $this->db->rows('SELECT metric,included_units,overage_minor FROM subscription_rate_metrics
-            WHERE company_id=? AND plan_id=? AND revision=? ORDER BY metric', [$company,$plan,$rate['entitlement_rev']]);
+        $rate['metrics'] = $this->metrics($company,$plan,$rate['entitlement_rev']);
         return $rate;
+    }
+
+    public function simulate(Access $actor, int $company, int $plan, string $signedOn, int $serviceCompany, int $serviceAccount,
+        ?int $subscription, ?string $balanceOn): array
+    {
+        $actor->allow($company,'manager');
+        $actor->allow($serviceCompany,'manager');
+        return $this->db->transaction(function () use ($actor,$company,$plan,$signedOn,$serviceCompany,$serviceAccount,$subscription,$balanceOn): array {
+            $account = (new Accounts($this->db))->find($actor,$serviceCompany,$serviceAccount);
+            if ($account['state'] !== 'active') {
+                throw new BusinessError('请选择有效的服务客户。');
+            }
+            $selected = $this->onDate($actor,$company,$plan,$signedOn);
+            $previous = $this->db->row('SELECT revision AS entitlement_rev,effective_on FROM subscription_rates
+                WHERE company_id=? AND plan_id=? AND revision=?', [$company,$plan,$selected['entitlement_rev']-1]);
+            $old = $previous ? array_column($this->metrics($company,$plan,$previous['entitlement_rev']),'included_units','metric') : [];
+            $new = array_column($selected['metrics'],'included_units','metric');
+            $metrics = array_keys($old + $new);
+            sort($metrics,SORT_STRING);
+            $comparison = array_map(static function (string $metric) use ($old,$new): array {
+                $before = $old[$metric] ?? null;
+                $after = $new[$metric] ?? null;
+                return ['metric'=>$metric,'previous_units'=>$before,'included_units'=>$after,'balance_units'=>$after,
+                    'change_units'=>$before === null || $after === null ? null : $after-$before];
+            },$metrics);
+
+            $actual = null;
+            if ($subscription !== null) {
+                $subscriptions = new Subscriptions($this->db);
+                $identity = $subscriptions->readable($actor,$company,$subscription);
+                if ($identity['service_company_id'] !== $serviceCompany || $identity['service_account_id'] !== $serviceAccount) {
+                    throw new BusinessError('此服务客户没有指定的订阅。',404);
+                }
+                $actual = $subscriptions->detail($actor,$company,$subscription,$balanceOn ?? $signedOn);
+                if ($actual['plan_id'] !== $plan) {
+                    throw new BusinessError('指定订阅在查询日使用其他套餐。');
+                }
+                $actual = array_intersect_key($actual,array_flip(['subscription_id','entitlement_rev','date','state','metrics']));
+            }
+            return ['plan_id'=>$plan,'plan_code'=>$selected['code'],'plan_name'=>$selected['name'],'signed_on'=>$signedOn,
+                'entitlement_rev'=>$selected['entitlement_rev'],'effective_on'=>$selected['effective_on'],'previous'=>$previous,
+                'service_company_id'=>$serviceCompany,'service_company'=>$actor->company($serviceCompany)['name'],
+                'service_account_id'=>$serviceAccount,'service_account'=>$account['name'],'metrics'=>$comparison,'actual'=>$actual];
+        });
+    }
+
+    private function metrics(int $company, int $plan, int $revision): array
+    {
+        return $this->db->rows('SELECT metric,included_units,overage_minor FROM subscription_rate_metrics
+            WHERE company_id=? AND plan_id=? AND revision=? ORDER BY metric', [$company,$plan,$revision]);
     }
 }

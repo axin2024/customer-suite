@@ -18,6 +18,26 @@ async function check(browser, width, output) {
     await page.getByRole('button', { name: '登录', exact: true }).press('Enter');
     await page.getByRole('button', { name: '退出', exact: true }).waitFor();
     assert.equal((await page.goto(env.CRM_TEST_URL + register)).status(), 200);
+    const simulation = page.getByRole('region', { name: '套餐权益模拟', exact: true });
+    const simulate = async subscription => {
+      for (const [name, value] of Object.entries({plan: opening.plan_id, signed_on: '2027-04-01',
+        service_company: opening.service_company_id, service_account: opening.service_account_id,
+        subscription: subscription ?? '', balance_on: subscription ? '2027-04-01' : ''})) {
+        await simulation.locator(`[name=${name}]`).fill(String(value));
+      }
+      const [response] = await Promise.all([
+        page.waitForResponse(item => new URL(item.url()).searchParams.get('simulate') === '1'),
+        simulation.getByRole('button', {name: '比较权益版本', exact: true}).press('Enter'),
+      ]);
+      if (!response.ok()) throw new Error(`Entitlement comparison returned ${response.status()}: ${await simulation.getByRole('alert').textContent()}`);
+      await simulation.getByRole('heading', {name: '协作订阅新版 · TEAMS · 权益版本 2', exact: true}).waitFor();
+      const forecast = simulation.getByLabel('套餐限额对照').getByRole('row').filter({hasText: 'api_calls'});
+      assert.deepEqual(await forecast.getByRole('cell').allTextContents(), ['100','250','+150']);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    };
+    await simulate(null);
+    if (width === 1440) await simulation.screenshot({path: join(output,'entitlement-simulation-1440.png')});
+    await page.goto(env.CRM_TEST_URL + register);
     await page.getByText('按已签合同开通', { exact: true }).press('Enter');
     for (const [key, value] of Object.entries(opening)) {
       const field = page.locator(`[name="data[${key}]"]`);
@@ -47,6 +67,13 @@ async function check(browser, width, output) {
       const row = page.getByRole('row').filter({ has: page.getByRole('cell', { name: 'api_calls', exact: true }) });
       assert.deepEqual(await row.getByRole('cell').allTextContents(), ['api_calls', '100', '0', '100', '2.00']);
       await row.screenshot({ path: join(output, 'opening-entitlement-390.png') });
+      const subscription = actual.searchParams.get('id');
+      await page.goto(env.CRM_TEST_URL + register);
+      await simulate(subscription);
+      await simulation.getByRole('heading', {name: `实际余额 · 订阅 #${subscription} · 权益版本 1`, exact: true}).waitFor();
+      const observed = simulation.getByLabel('实际订阅余额').getByRole('row').filter({hasText: 'api_calls'});
+      assert.deepEqual(await observed.getByRole('cell').allTextContents(), ['100','0','100']);
+      await simulation.screenshot({path: join(output,'entitlement-simulation-390.png')});
     }
   } finally {
     await page.context().close();
@@ -58,7 +85,7 @@ async function check(browser, width, output) {
   const browser = await chromium.launch({ executablePath: env.CRM_TEST_CHROME || undefined });
   try {
     for (const width of [1440, 390]) await check(browser, width, process.argv[2]);
-    console.log('Subscription opening confirmation validated at desktop and phone widths. Phone confirmed and read the original entitlement.');
+    console.log('Desktop and phone verified the signed-rate preview and entitlement comparison. Phone confirmed opening and checked the actual frozen balance.');
   } finally {
     await browser.close();
   }

@@ -2,6 +2,9 @@
 declare(strict_types=1);
 $base = ['company'=>$chosen,'view'=>'subscriptions'];
 if (!isset($query['id'])):
+if ($actor->has($chosen,'manager')) {
+    require __DIR__ . '/subscription-entitlement-simulation.php';
+}
 ?>
 <section class="panel table-panel"><h2>合同订阅</h2>
 <div class="table-scroll" tabindex="0" aria-label="合同订阅"><table><thead><tr><th scope="col">订阅</th><th scope="col">付款主体</th><th scope="col">服务对象</th><th scope="col">席位</th><th scope="col">到期日（不含）</th></tr></thead><tbody>
