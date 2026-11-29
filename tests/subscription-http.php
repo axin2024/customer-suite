@@ -2,8 +2,10 @@
 
 declare(strict_types=1);
 
-use CustomerSuite\Operations;
+use CustomerSuite\Access;
 use CustomerSuite\Contacts;
+use CustomerSuite\Operations;
+use CustomerSuite\SubscriptionRenewals;
 
 require __DIR__.'/SubscriptionFixture.php';
 $db->run("SET timestamp = UNIX_TIMESTAMP('2027-03-01 00:00:00')");
@@ -218,6 +220,45 @@ if ($browserScript = getenv('CRM_TEST_RETENTION_BROWSER')) {
     ], JSON_THROW_ON_ERROR)]);
     $browser = proc_open(['node', $browserScript], [0 => STDIN, 1 => STDOUT, 2 => STDERR], $pipes, dirname(__DIR__), $environment);
     same(0, is_resource($browser) ? proc_close($browser) : -1, 'Renewal browser acceptance');
+}
+
+$renewalWindowBoard = new SubscriptionRenewals($db);
+$renewalWindowActor = new Access($db, $ownerId);
+$insertWindowCase = static function (int $source, string $termEnd) use ($db, $billing): int {
+    $case = $db->row('SELECT agreement_id,agreement_revision,payer_id,currency,forecast_minor,exposure,owner_id
+        FROM subscription_renewals WHERE company_id=? AND id=?', [$billing, $source]);
+    $existing = $db->row('SELECT id FROM subscription_renewals WHERE company_id=? AND agreement_id=? AND term_end=?',
+        [$billing, $case['agreement_id'], $termEnd]);
+    return $existing['id'] ?? $db->insert(
+        'INSERT INTO subscription_renewals (company_id,agreement_id,agreement_revision,payer_id,currency,forecast_minor,exposure,owner_id,term_end)
+         VALUES (?,?,?,?,?,?,?,?,?)', [$billing, ...array_values($case), $termEnd],
+    );
+};
+$windowDate = new DateTimeImmutable('today', new DateTimeZone('UTC'));
+$windowFacts = [];
+foreach ([0 => 'expired', 1 => 'soon', 30 => 'soon', 31 => 'later'] as $days => $window) {
+    $due = $windowDate->modify("+$days days");
+    $termEnd = $due->format('Y-m-d');
+    $item = $insertWindowCase($renewal, $termEnd);
+    $month = $due->modify('-1 day')->format('Y-m');
+    $cases = $renewalWindowBoard->board($renewalWindowActor, $billing, $month, PHP_INT_MAX, true);
+    same(true, in_array($item, array_column($cases['windows'][$window] ?? [], 'id'), true), 'Renewal lies in its calendar date window');
+    $windowFacts[] = ['days' => $days, 'date' => $termEnd, 'window' => $window, 'id' => $item];
+}
+$expectedOrder = [];
+for ($day = 2; $day <= 30; $day++) {
+    $date = sprintf('2099-08-%02d', $day);
+    $firstId = $insertWindowCase($renewal, $date);
+    $secondId = $insertWindowCase($usdRenewal, $date);
+    array_push($expectedOrder, $secondId, $firstId);
+}
+$firstWindowPage = $renewalWindowBoard->board($renewalWindowActor, $billing, '2099-08', PHP_INT_MAX, true);
+$nextWindowPage = $renewalWindowBoard->board($renewalWindowActor, $billing, '2099-08', $firstWindowPage['next_before'], true);
+same($expectedOrder, array_column([...$firstWindowPage['items'], ...$nextWindowPage['items']], 'id'), 'Renewal due date and numeric tie-break survive pagination');
+same([50, 8, null], [count($firstWindowPage['items']), count($nextWindowPage['items']), $nextWindowPage['next_before']], 'Each case is returned on exactly one page');
+if ($windowEvidence = getenv('CRM_TEST_RENEWAL_WINDOW_EVIDENCE')) {
+    file_put_contents($windowEvidence, json_encode(['as_of' => $windowDate->format('Y-m-d'), 'windows' => $windowFacts,
+        'page_sizes' => [50, 8], 'case_ids_in_order' => $expectedOrder, 'currency_projection_preserved' => true], JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
 }
 
 if ($evidenceFile=getenv('CRM_SUBSCRIPTION_EVIDENCE')) {

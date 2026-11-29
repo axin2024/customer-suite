@@ -46,15 +46,25 @@ if (!isset($result['case'])):
         <p class="empty">所选月份和页码没有可查看的续约案件。</p>
         <?php if ($result['before'] !== null): ?><a href="<?= e(url($board)) ?>">返回当月首页</a><?php endif; ?>
     <?php endif; ?>
-    <?php foreach ($result['items'] as $case): ?>
-        <article class="panel table-panel renewal-case" id="retention-<?= e($case['id']) ?>">
-            <div>
-                <h2><a href="<?= e(url($returnTo + ['id' => $case['id']])) ?>"><?= e($case['payer_name']) ?> · 续约 #<?= e($case['id']) ?></a></h2>
-                <p><?= e($case['owner_name']) ?> · 到期日（不含） <time><?= e($case['term_end']) ?></time></p>
-                <p><?= e($states[$case['state']]) ?><?php if ($case['follow_up'] !== null): ?> · 下次跟进 <time><?= e($case['follow_up']) ?></time><?php endif; ?></p>
-            </div>
-            <p class="renewal-amount">预计 <?= e($money($case['forecast_minor'], $case['currency'])) ?></p>
-        </article>
+    <?php
+    $windowLabels = ['expired' => '已到期', 'soon' => '未来 30 天内到期', 'later' => '30 天后到期'];
+    if ($result['windows'] !== []): ?>
+        <p class="renewal-window-date">以 <time datetime="<?= e($result['window_as_of']) ?>"><?= e($result['window_as_of']) ?></time> UTC 归类</p>
+    <?php endif; ?>
+    <?php foreach ($result['windows'] as $window => $cases): ?>
+        <section class="renewal-window" aria-labelledby="window-<?= e($window) ?>">
+            <h2 id="window-<?= e($window) ?>"><?= e($windowLabels[$window]) ?></h2>
+            <?php foreach ($cases as $case): ?>
+                <article class="panel table-panel renewal-case" id="retention-<?= e($case['id']) ?>">
+                    <div>
+                        <h3><a href="<?= e(url($returnTo + ['id' => $case['id']])) ?>"><?= e($case['payer_name']) ?> · 续约 #<?= e($case['id']) ?></a></h3>
+                        <p><?= e($case['owner_name']) ?> · 到期日（不含） <time><?= e($case['term_end']) ?></time></p>
+                        <p><?= e($states[$case['state']]) ?><?php if ($case['follow_up'] !== null): ?> · 下次跟进 <time><?= e($case['follow_up']) ?></time><?php endif; ?></p>
+                    </div>
+                    <p class="renewal-amount">预计 <?= e($money($case['forecast_minor'], $case['currency'])) ?></p>
+                </article>
+            <?php endforeach; ?>
+        </section>
     <?php endforeach; ?>
     <?php if ($result['next_before'] !== null): ?><a class="pager" href="<?= e(url($board + ['before' => $result['next_before']])) ?>">下一页</a><?php endif; ?>
 <?php else:

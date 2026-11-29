@@ -144,6 +144,12 @@ async function currencyJourney(browser, width) {
     await totals.filter({ hasText: /USD\s*720\.00 USD/ }).waitFor();
     await assertWidth(page);
     await screenshot(page, `currency-subtotals-${width}`);
+    const asOf = await page.locator('.renewal-window-date time').getAttribute('datetime');
+    const daysLeft = (Date.parse('2027-05-01') - Date.parse(asOf)) / 86400000;
+    const windowLabel = daysLeft <= 0 ? '已到期' : daysLeft <= 30 ? '未来 30 天内到期' : '30 天后到期';
+    const dueGroup = page.getByRole('region', { name: windowLabel, exact: true });
+    assert.equal(await dueGroup.locator('.renewal-case').count(), 2);
+    if (evidence) await dueGroup.screenshot({ path: path.join(evidence, `due-window-${width}.png`) });
 
     for (const item of [
       { id: fixture.renewal, subscription: fixture.subscription, statement: fixture.statement, currency: 'CNY', forecast: '1150.00' },
@@ -165,7 +171,7 @@ async function currencyJourney(browser, width) {
       await activate(page, bill.getByRole('link', { name: `← 返回续约 #${item.id}` }));
       await activate(page, page.getByRole('link', { name: '← 返回 2027-04 续约看板' }));
     }
-    return { width, currencies: ['CNY', 'USD'], payer: 'single', forecastMinor: [115000, 72000] };
+    return { width, currencies: ['CNY', 'USD'], payer: 'single', forecastMinor: [115000, 72000], dueWindow: windowLabel, asOf };
   } finally {
     await page.close();
   }

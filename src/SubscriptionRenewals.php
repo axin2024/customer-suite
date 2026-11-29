@@ -104,18 +104,44 @@ final class SubscriptionRenewals
             WHERE r.company_id=? AND r.term_end>? AND r.term_end<=? AND (? OR w.owner_id=?)';
         $params = [$company,$first,$end,(int)$actor->has($company,'manager'),$actor->userId];
         $fields = 'SELECT r.*,w.owner_id AS owner_id';
+        $pageFilter = ' AND r.id<?';
+        $pageParams = [$before];
+        $order = 'r.id DESC';
         if ($workbench) {
             $fields .= ',(SELECT a.name FROM accounts a WHERE a.company_id=r.company_id AND a.id=r.payer_id) AS payer_name,
                 (SELECT u.display_name FROM users u WHERE u.id=w.owner_id) AS owner_name';
+            $order = 'r.term_end,r.id DESC';
+            $cursor = $before === PHP_INT_MAX ? null : $this->db->row('SELECT r.term_end'.$where.' AND r.id=?', [...$params,$before]);
+            if ($cursor !== null) {
+                $pageFilter = ' AND (r.term_end>? OR (r.term_end=? AND r.id<?))';
+                $pageParams = [$cursor['term_end'],$cursor['term_end'],$before];
+            }
         }
-        $rows = $this->db->rows($fields.$where.' AND r.id<? ORDER BY r.id DESC LIMIT 51',[...$params,$before]);
+        $rows = $this->db->rows($fields.$where.$pageFilter.' ORDER BY '.$order.' LIMIT 51',[...$params,...$pageParams]);
         $summary = $this->db->rows("SELECT currency,COUNT(*) cases,SUM(state='renewed') renewed,SUM(state='lost') lost,
             SUM(IF(state IN ('open','working'),forecast_minor,0)) forecast_minor,SUM(signed_minor) signed_minor".$where.' GROUP BY currency ORDER BY currency',$params);
         foreach ($summary as &$s) {
             $closed = (int)$s['lost']+(int)$s['renewed'];
             $s['win_rate_bps'] = $closed ? intdiv((int)$s['renewed']*10000,$closed) : null;
         }
-        return ['month'=>$month,'items'=>array_slice($rows,0,50),'summary'=>$summary,'next_before'=>count($rows)>50 ? $rows[49]['id'] : null];
+        $items = array_slice($rows,0,50);
+        $result = ['month'=>$month,'items'=>$items,'summary'=>$summary,'next_before'=>count($rows)>50 ? $rows[49]['id'] : null];
+        if ($workbench) {
+            $today = new \DateTimeImmutable('today', new \DateTimeZone('UTC'));
+            $asOf = $today->format('Y-m-d');
+            $withinMonth = $today->modify('+30 days')->format('Y-m-d');
+            $windows = ['expired'=>[], 'soon'=>[], 'later'=>[]];
+            foreach ($items as $case) {
+                $window = match (true) {
+                    $case['term_end'] <= $asOf => 'expired',
+                    $case['term_end'] <= $withinMonth => 'soon',
+                    default => 'later',
+                };
+                $windows[$window][] = $case;
+            }
+            $result += ['windows'=>array_filter($windows), 'window_as_of'=>$asOf];
+        }
+        return $result;
     }
 
     public function workbenchCase(Access $actor, int $company, int $id, int $subscriptionBefore): array

@@ -90,7 +90,9 @@ summary { font-weight: 700; cursor: pointer; }
 .retention-filters { justify-content: space-between; }
 .retention-filters .operation, .retention-filters .operation .primary { margin: 0; }
 .renewal-case, .renewal-subscriptions li { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 16px; }
-.renewal-case h2 { margin-bottom: 5px; }
+.renewal-window-date { margin: 14px 0 6px; }
+.renewal-window h2 { margin: 8px 0 6px; }
+.renewal-case h3 { margin: 0 0 5px; }
 .renewal-case a, .renewal-subscriptions a { display: inline-flex; align-items: center; min-height: 44px; }
 .renewal-evidence { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
 .renewal-evidence section, .renewal-heading, .renewal-case, .renewal-subscriptions { overflow-wrap: anywhere; }
