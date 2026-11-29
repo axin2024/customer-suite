@@ -13,8 +13,30 @@ $db->run("SET timestamp = UNIX_TIMESTAMP('2027-03-01 00:00:00')");
 $billing = $identity->addCompany($admin,'BILL-'.$tag,'计量运营');
 $fixture = signedSubscriptionFixture($db,$admin,$billing,'web'.$tag);
 $billingOps = new Operations($db);
+$opening = $fixture['open'] + $fixture['branches'][0];
+if ($openingEvidence = getenv('CRM_TEST_OPENING_BROWSER_EVIDENCE')) {
+    $billingOps->execute($admin,$billing,'plan.publish','fixture-future-rate',['code'=>'TEAMS','name'=>'协作订阅新版',
+        'previous_revision'=>1,'effective_on'=>'2027-04-01','currency'=>'CNY','monthly_fee'=>'199.00','service_level'=>'priority',
+        'metrics'=>[['metric'=>'api_calls','included_units'=>250,'overage_fee'=>'3.00']]]);
+    $openingEmail = 'opening.'.$tag.'@example.test';
+    $openingUser = $identity->addUser($admin,'订阅销售运营',$openingEmail,$password);
+    $identity->membership($admin,$billing,$openingUser,'manager',true);
+    $identity->membership($admin,$opening['service_company_id'],$openingUser,'manager',true);
+    $process = proc_open(['node',__DIR__.'/subscription-opening-browser.cjs',$openingEvidence],
+        [0=>['pipe','r'],1=>STDOUT,2=>STDERR], $pipes, null, getenv()+[
+            'CRM_BROWSER_EMAIL'=>$openingEmail,'CRM_BROWSER_PASSWORD'=>$password,'CRM_BROWSER_BILLING_ID'=>(string)$billing,
+            'CRM_BROWSER_OPENING'=>json_encode($opening,JSON_THROW_ON_ERROR),
+        ]);
+    if (!is_resource($process)) {
+        throw new RuntimeException('Could not start subscription opening browser test');
+    }
+    fclose($pipes[0]);
+    same(0,proc_close($process),'Desktop and phone can review signed terms, and phone can confirm opening');
+    same(1,$db->row('SELECT COUNT(*) n FROM subscriptions WHERE agreement_id=?',[$fixture['agreement']])['n'],
+        'Both previews lead to only one confirmed subscription');
+}
 $subscription = $billingOps->execute($admin,$billing,'subscription.open','activate',
-    $fixture['open']+$fixture['branches'][0])['result']['subscription_id'];
+    $opening)['result']['subscription_id'];
 $meterEmail = 'meter.'.$tag.'@example.test';
 $user = $identity->addUser($admin,'计量对接人',$meterEmail,$password);
 $identity->membership($admin,$billing,$user,'meter',true);

@@ -74,8 +74,11 @@ $title = $section[0] ?? ($view === 'settings' ? '组织与权限' : '工作台')
                 </div>
                 <?php if ($error): ?><p role="alert" class="notice error"><?= e($error) ?></p><?php endif; ?>
                 <?php if ($receipt): ?>
-                    <p role="status" class="notice"><?= ($receipt['action'] ?? null) === 'subscription.preview'
-                        ? '试算已完成，订阅及账单维持原版本。' : ($receipt['replayed'] ? '操作已按原回执返回' : '操作已保存') ?>
+                    <p role="status" class="notice"><?= match ($receipt['action'] ?? null) {
+                        'subscription.preview' => '试算已完成，订阅及账单维持原版本。',
+                        'subscription.open-preview' => '开通条件已核对，等待确认。',
+                        default => $receipt['replayed'] ? '操作已按原回执返回' : '操作已保存',
+                    } ?>
                         <?php if (isset($receipt['result']['id'])): ?> · 记录 #<?= e($receipt['result']['id']) ?><?php endif; ?>
                         <?php if (isset($receipt['result']['version'])): ?> · v<?= e($receipt['result']['version']) ?><?php endif; ?>
                         <?php if ($view === 'leads' && in_array($receipt['action'] ?? null, ['lead.claim', 'lead.reassign'], true)): ?>

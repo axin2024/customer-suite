@@ -6,6 +6,9 @@ namespace CustomerSuite;
 
 final class Operations
 {
+    private const SUBSCRIPTION_OPEN = ['agreement_id:i','agreement_revision:i','line_no:i','plan_id:i','entitlement_rev:i',
+        'service_company_id:i','service_account_id:i','seats:i','term_start','term_end','billing_timezone','mode'];
+
     private const FIELDS = [
         'billing.import-payments' => ['csv:csv'],
         'usage.review' => ['id:i','attempt_id:i','reason'],
@@ -24,8 +27,8 @@ final class Operations
         'subscription.preview' => ['id:i','version:i','effective_on','kind','plan_id:i?','entitlement_rev:i?','reason'],
         'subscription.amend' => ['id:i','version:i','effective_on','kind','plan_id:i?','entitlement_rev:i?','reason'],
         'subscription.viewer' => ['id:i','user_id:i','allowed:b'],
-        'subscription.open' => ['agreement_id:i','agreement_revision:i','line_no:i','plan_id:i','entitlement_rev:i',
-            'service_company_id:i','service_account_id:i','seats:i','term_start','term_end','billing_timezone','mode'],
+        'subscription.open' => self::SUBSCRIPTION_OPEN,
+        'subscription.open-preview' => self::SUBSCRIPTION_OPEN,
         'subscription.convert' => ['id:i','version:i','paid_from'],
         'plan.publish' => ['code','name','previous_revision:n','effective_on','currency','monthly_fee','service_level','metrics:j'],
         'account.create' => ['name', 'registration_ref?', 'owner_id:i?', 'parent_id:i?', 'parent_company_id:i?'],
@@ -121,6 +124,7 @@ final class Operations
             'subscription.preview','subscription.amend' => (new SubscriptionTerms($this->db))->change($actor,$companyId,$data,$action==='subscription.preview'),
             'subscription.viewer' => (new Subscriptions($this->db))->grantViewer($actor,$companyId,$data),
             'subscription.open' => (new Subscriptions($this->db))->open($actor,$companyId,$data),
+            'subscription.open-preview' => (new Subscriptions($this->db))->open($actor,$companyId,$data, preview: true),
             'subscription.convert' => (new Subscriptions($this->db))->convert($actor,$companyId,$data),
             'plan.publish' => (new SubscriptionPlans($this->db))->publish($actor, $companyId, $data),
             'account.create' => (new Accounts($this->db))->create($actor, $companyId, $data),

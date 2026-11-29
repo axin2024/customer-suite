@@ -120,6 +120,9 @@ try {
         if ($action === 'subscription.open') {
             $back = ['company'=>$chosen,'view'=>'subscriptions','id'=>$_SESSION['flash']['result']['subscription_id']];
         }
+        if ($action === 'subscription.open-preview') {
+            WebResponse::redirect(['company'=>$chosen,'view'=>'subscriptions'], 'subscription-opening');
+        }
         if ($view === 'subscriptions' && isset($_SESSION['flash']['result']['statement_id'])) {
             $back['id'] = $_SESSION['flash']['result']['subscription_id'];
             $back['statement'] = $_SESSION['flash']['result']['statement_id'];

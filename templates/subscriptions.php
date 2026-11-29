@@ -30,7 +30,11 @@ if ($actor->has($chosen,'manager')) {
     });
 }
 if ($actor->has($chosen,'manager','sales')) {
-    formPanel('按已签合同开通',$csrf,'subscription.open','开通订阅',static function (): void {
+    $openingPreview = ($receipt['action'] ?? null) === 'subscription.open-preview' ? $receipt['result'] : null;
+    if ($openingPreview) {
+        require __DIR__ . '/subscription-opening.php';
+    }
+    formPanel('按已签合同开通',$csrf,'subscription.open-preview','核对开通条件',static function (): void {
         foreach (['agreement_id'=>'合同编号','agreement_revision'=>'签署版本','line_no'=>'行号','plan_id'=>'套餐编号',
             'entitlement_rev'=>'签约日价格版本','service_company_id'=>'服务对象所属公司编号','service_account_id'=>'服务客户编号','seats'=>'分配席位'] as $key=>$label) {
             field($key,$label,'number');

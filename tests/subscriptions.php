@@ -23,6 +23,15 @@ $queries = new Queries($db);
 $write = fn(string $action,string $key,array $data): array => $ops->execute($admin,$company,$action,$key,$data)['result'];
 $east = $f['open'] + $f['branches'][0];
 $west = array_replace($f['open'],['seats'=>4,'mode'=>'trial']) + $f['branches'][1];
+$opening = $write('subscription.open-preview','preview-opening',$east);
+same(CustomerSuite\Input::digest($east),CustomerSuite\Input::digest($opening['opening']),
+    'Opening review returns the proposed terms for confirmation');
+same([$f['payer'],$east['service_account_id'],1,'2027-03',100],
+    [$opening['payer']['id'],$opening['beneficiary']['id'],$opening['rate']['entitlement_rev'],$opening['first_period'],$opening['rate']['metrics'][0]['included_units']],
+    'Opening review resolves payer, service account, signed rate and first-period entitlement');
+same(0,$db->row('SELECT COUNT(*) n FROM subscriptions WHERE agreement_id=?',[$f['agreement']])['n'],'Opening review creates no subscription');
+rejects(409,fn()=>$write('subscription.open-preview','wrong-rate',array_replace($east,['entitlement_rev'=>2])),'Opening review rejects a version outside the signing date');
+rejects(422,fn()=>$write('subscription.open-preview','outside-contract',array_replace($east,['term_start'=>'2027-02-28'])),'Opening review rejects terms before the contract');
 $race = ['user'=>$admin->userId,'company'=>$company,'action'=>'open','data'=>$east];
 [$a,$also] = concurrentSubscriptionRequests(['key'=>'east']+$race,['key'=>'parallel-open']+$race);
 same($a['subscription_id'],$also['subscription_id'],'Concurrent openings in separate MySQL sessions resolve to the same subscription');
@@ -30,6 +39,7 @@ same($f['payer'],$a['payer_id'],'Payer retained');
 same(6,$a['seats'],'Six seats allocated to eastern subsidiary');
 same(CustomerSuite\Input::digest($a),CustomerSuite\Input::digest($write('subscription.open','east',$east)),'Retry returns original receipt');
 same($a,$write('subscription.open','new-key',$east),'Business key protects against double opening');
+rejects(409,fn()=>$write('subscription.open-preview','already-open',$east),'An existing subscription cannot be offered for confirmation again');
 rejects(409,fn()=>$write('subscription.open','too-many',array_replace($west,['seats'=>5])),'Contract quantity controls concurrent entitlement');
 $b = $write('subscription.open','west',$west);
 same(4,$b['seats'],'Four seats allocated to western subsidiary');

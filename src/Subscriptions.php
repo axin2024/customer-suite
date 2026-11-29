@@ -24,14 +24,14 @@ final class Subscriptions
         }
     }
 
-    public function open(Access $actor, int $company, array $data): array
+    public function open(Access $actor, int $company, array $data, bool $preview = false): array
     {
         $start = Input::date($data['term_start']);
         $end = Input::date($data['term_end']);
         $zone = Input::choice($data['billing_timezone'], '计费时区', DateTimeZone::listIdentifiers());
         $mode = Input::choice($data['mode'],'开通方式',['trial','paid']);
         $seats = Input::integer($data['seats'],'席位数',1,1000000);
-        return $this->db->transaction(function () use ($actor,$company,$data,$start,$end,$zone,$mode,$seats): array {
+        return $this->db->transaction(function () use ($actor,$company,$data,$start,$end,$zone,$mode,$seats,$preview): array {
             $agreements = new Agreements($this->db);
             $contract = $agreements->subject($company,$data['agreement_id'],true);
             $this->authorizeSales($actor,$company,$contract);
@@ -53,6 +53,9 @@ final class Subscriptions
                 if (!hash_equals($prior['opening_digest'],$digest)) {
                     throw new BusinessError('此服务对象已按其他条件开通。',409);
                 }
+                if ($preview) {
+                    throw new BusinessError('此服务对象已按相同条件开通，请查看现有订阅。',409);
+                }
                 return $this->receipt($prior);
             }
             (new SubscriptionPilot($this->db))->accepting($company);
@@ -65,7 +68,8 @@ final class Subscriptions
             }
             $line = $this->db->row('SELECT product_code,quantity FROM quote_lines WHERE company_id=? AND quote_id=? AND revision=? AND line_no=?',
                 [$contract['source_company_id'],$contract['quote_id'],$contract['quote_revision'],$data['line_no']]);
-            $price = (new SubscriptionPlans($this->db))->onDate($actor,$company,$data['plan_id'],substr($rate['decided_at'],0,10));
+            $signedOn = substr($rate['decided_at'],0,10);
+            $price = (new SubscriptionPlans($this->db))->onDate($actor,$company,$data['plan_id'],$signedOn);
             if (!$line || $price['code'] !== $line['product_code'] || $price['currency'] !== $rate['currency'] || $price['entitlement_rev'] !== $data['entitlement_rev']) {
                 throw new BusinessError('套餐须匹配已签行项目的产品、币种和签约日价格版本。',409);
             }
@@ -93,6 +97,19 @@ final class Subscriptions
                 if ($allocated > $line['quantity']) {
                     throw new BusinessError('同日分配席位超过已签行项目数量。',409);
                 }
+            }
+            if ($preview) {
+                $payer = $this->db->row('SELECT name FROM accounts WHERE company_id=? AND id=?', [$company,$contract['account_id']]);
+                $next = $this->db->row('SELECT MIN(effective_on) AS starts_on FROM subscription_rates
+                    WHERE company_id=? AND plan_id=? AND effective_on>?', [$company,$price['plan_id'],$price['effective_on']]);
+                return [
+                    'opening' => $data,
+                    'payer' => ['id'=>$contract['account_id'], 'name'=>$payer['name'], 'company'=>$actor->company($company)['name']],
+                    'beneficiary' => ['id'=>$account['id'], 'name'=>$account['name'], 'company'=>$actor->company($target)['name']],
+                    'product_code' => $line['product_code'], 'contract_quantity' => $line['quantity'], 'signed_on' => $signedOn,
+                    'rate' => $price + ['ends_before'=>$next['starts_on']],
+                    'first_period' => substr($start,0,7),
+                ];
             }
             $id = $this->db->insert('INSERT INTO subscriptions (company_id,agreement_id,agreement_revision,source_company_id,quote_id,
                 quote_revision,line_no,payer_id,service_company_id,service_account_id,seats,plan_id,entitlement_rev,term_start,term_end,paid_from,
