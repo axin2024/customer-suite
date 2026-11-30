@@ -217,7 +217,7 @@ async function main() {
     const result = { journeys, previews, currencies, unassignedCase: 404, unassignedBill: 404 };
     if (evidence) fs.writeFileSync(path.join(evidence, 'retention.json'), JSON.stringify(result, null, 2));
     console.log(JSON.stringify(result));
-    if (evidence && (process.env.CRM_TEST_VISUAL || process.env.CRM_TEST_COLD_LOAD)) {
+    if (evidence && (process.env.CRM_TEST_VISUAL || process.env.CRM_TEST_COLD_LOAD || process.env.CRM_TEST_LOADED_TABS)) {
       const context = await browser.newContext();
       const performancePage = await context.newPage();
       await login(performancePage, fixture.logins.owner);
@@ -236,6 +236,35 @@ async function main() {
         await measureColdLoads(browser, {
           project: 'customer-suite', target, selector: '.retention-filters', output: path.join(evidence, 'cold-load.json'), storageState,
         });
+        await measureColdLoads(browser, {
+          project: 'customer-suite', target: new URL(fixture.billPath + '#subscription-bill', fixture.url).href,
+          selector: '#subscription-bill-title', output: path.join(evidence, 'locked-bill-cold-load.json'), storageState,
+        });
+      }
+      if (process.env.CRM_TEST_LOADED_TABS) {
+        const {measureLoadedTabs} = require(process.env.CRM_TEST_LOADED_TABS);
+        const panel = 'details:has(input[name=action][value="retention.follow"])';
+        for (const width of [1440, 390]) {
+          const loaded = await browser.newPage({viewport: {width, height: 844}, storageState});
+          try {
+            await loaded.goto(fixture.url + fixture.casePath);
+            await measureLoadedTabs(loaded, {
+              project: 'customer-suite', output: path.join(evidence, `retention-action-${width}.json`),
+              switches: [{
+                label: '展开已加载的续约跟进表单',
+                control: panel + ' > summary',
+                feedback: panel + ' .form-grid',
+                prepare: async page => {
+                  if (await page.locator(panel).getAttribute('open') !== null) {
+                    await page.locator(panel + ' > summary').click();
+                  }
+                },
+              }],
+            });
+          } finally {
+            await loaded.context().close();
+          }
+        }
       }
     }
   } finally {
