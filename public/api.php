@@ -8,6 +8,8 @@ use CustomerSuite\Evidence;
 use CustomerSuite\Input;
 use CustomerSuite\Operations;
 use CustomerSuite\Queries;
+use CustomerSuite\RenewalFollowups;
+use CustomerSuite\RenewalMailGateway;
 use CustomerSuite\WebResponse;
 use CustomerSuite\WebSession;
 
@@ -16,10 +18,29 @@ require dirname(__DIR__) . '/src/bootstrap.php';
 WebResponse::headers();
 try {
     $db = Database::connect();
-    $session = new WebSession($db);
     $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+    $path = explode('?', $_SERVER['REQUEST_URI'] ?? '/', 2)[0];
+    if ($path === '/renewal-followups/mail-reply') {
+        if ($method !== 'POST') {
+            header('Allow: POST');
+            throw new BusinessError('邮件回复接口需要 POST。', 405);
+        }
+        $type = strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '')[0]));
+        if ($type !== 'application/json') {
+            throw new BusinessError('请求正文须为 JSON。', 415);
+        }
+        $body = file_get_contents('php://input', false, null, 0, 65537);
+        if ($body === false || strlen($body) > 65536) {
+            throw new BusinessError('请求正文超过大小限制。', 413);
+        }
+        $now = RenewalFollowups::clock();
+        $event = RenewalMailGateway::authenticateReply($_SERVER['HTTP_X_CRM_TIMESTAMP'] ?? null,
+            $_SERVER['HTTP_X_CRM_SIGNATURE'] ?? null, $body, $now->getTimestamp());
+        WebResponse::json((new RenewalFollowups($db))->reply($event, $now));
+    }
+    $session = new WebSession($db);
     $resource = $_GET['resource'] ?? null;
-    $usageRoute = preg_match('#^/subscriptions/([1-9][0-9]*)/usage-events$#D',explode('?',$_SERVER['REQUEST_URI'] ?? '/',2)[0],$route) === 1;
+    $usageRoute = preg_match('#^/subscriptions/([1-9][0-9]*)/usage-events$#D', $path, $route) === 1;
     if ($usageRoute) {
         $resource = 'usage-events';
         if ($method !== 'POST') {

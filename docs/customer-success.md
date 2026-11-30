@@ -35,3 +35,27 @@ docker compose exec -T web php bin/crm.php outreach-due <公司编号> <经理�
 ## 测试
 
 `tests/customer-success.php` 在隔离 MySQL 中验证 AC-13 和 AC-14，并覆盖改派、撤权、流失与续约结果、渠道回放和退避。`tests/outreach-gateway.php` 使用自行生成的临时 TLS 证书、本机接收端及合成地址，验证签名、匹配回执和不确定结果处理。HTTP 工作台测试检查岗位页面、健康度来源、表单与拦截说明。
+
+## 订阅续约自动跟进
+
+在 **订阅续约看板 → 自动续约跟进规则** 按公司和套餐配置规则。较小的优先级数字先匹配，同优先级按编码排序。草稿可预览两段等长、相邻的用量窗口、未结逾期账单和排除原因。用量窗口截至当月第一天，以订阅的计费时区计算，并要求覆盖期间的账单全部锁定。锁账前采集的事件进入窗口，零基线或缺失用量标为数据不足。财务锁账时可填到期日，默认锁账后 30 天。升级时既有锁定账单以历史 UTC 锁定日加 30 天补齐。
+
+发布规则后，可在看板扫描，也可定期运行以下命令。大批量扫描按返回的 next_after 继续，下一轮从头开始；触达执行每批最多处理 30 个到期步骤。
+
+    php bin/crm.php followup-scan <公司编号> <经理编号> [上一页游标]
+    php bin/crm.php followup-due <公司编号> <经理编号>
+
+序列保存启动规则版本、证据和案件预测。邮件按规则的收件时区进入可发时段。客户经理从续约案件暂停、恢复、接管或关闭序列，并查看到期任务、渠道回执和回复。案件记录关联已签合同版本及实际金额。看板的跟进汇总按案件去重，只计入有签署前触达的已续约案件。
+
+邮件中继接收 CRM_RENEWAL_MAIL_URL 的 HTTPS POST，配置 CRM_RENEWAL_MAIL_SECRET 后验证 X-CRM-Timestamp 和 X-CRM-Signature。签名形式为 sha256= 加 HMAC-SHA256 十六进制摘要，签名原文为时间戳、一个点和原始 JSON 字节。Idempotency-Key 头和正文 idempotency_key 相同。
+
+| action | 正文字段 | 渠道回执 |
+| --- | --- | --- |
+| send | idempotency_key、channel、address、subject、message | 同一 idempotency_key，state 为 accepted，附 reference |
+| lookup | idempotency_key | 回读原 accepted 回执；渠道确定原请求未被接受时返回 not_accepted |
+
+中继应按 idempotency_key 去重，并保留可供查单的原回执。超时或无法确认时，序列展示待渠道查单，并保留同一个键。查单确认未接收后再次排程。待配置时保留未发步骤。
+
+中继向 POST /renewal-followups/mail-reply 发送 type 为 message.replied 的 JSON。该请求用单独的 CRM_RENEWAL_REPLY_SECRET 和相同签名方式，签名时间戳有效期为 5 分钟。正文包含 event_id、idempotency_key、reference、from 和带时区的 occurred_at。已有频道回执和实际收件人用于验证回复归属。系统记录事件及时间，保护联系人地址及邮件正文。客户回复撤销未发步骤并产生单一接管待办。
+
+运行 php tests/renewal-followups.php 核对 CRM-01 至 CRM-06。php tests/outreach-gateway.php 使用本地 HTTPS 接收端核对签名、响应丢失及原键查单。浏览器验收先设置 CRM_TEST_RENEWAL_BROWSER_FIXTURE 为临时文件并运行续约测试，再对同一个测试数据库启动 PHP 服务，设置 CRM_TEST_URL 后运行 python tests/renewal-followup-browser.py <样例文件> <证据目录>。回复接口的测试实例使用本地测试密钥配置 CRM_RENEWAL_REPLY_SECRET。

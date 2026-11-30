@@ -11,6 +11,44 @@ $returnTo = $board + ($result['before'] === null ? [] : ['before' => $result['be
 $states = ['open' => '待跟进', 'working' => '跟进中', 'renewed' => '已续签', 'lost' => '流失'];
 $money = static fn (int $minor, string $currency): string => Money::format($minor, $currency) . ' ' . $currency;
 
+function renewalFollowupReason(string $reason): string
+{
+    return match ($reason) {
+        'contract_closed' => '合同或案件已结束', 'contract_renewed_early' => '合同已提前续签', 'outside_expiry_window' => '不在到期窗口',
+        'inactive_subscription' => '订阅未生效或已取消', 'plan_excluded' => '套餐不适用',
+        'owner_missing' => '缺少客户经理', 'risk_conditions_clear' => '风险条件未命中',
+        'payer_unavailable' => '付款客户不可用', 'email_permission_missing' => '没有续约邮件许可',
+        'contact_missing' => '没有有效联系人', 'customer_reply' => '收到客户回复', 'rule_changed' => '规则版本已变更',
+        'sequence_stopped' => '序列已停止', 'subscription_pilot_stopped' => '订阅受理已停止', 'term_changed' => '订阅周期已变化',
+        'lost' => '续约流失', 'renewed' => '合同已续签', 'not_accepted' => '渠道确认未接收', 'unconfigured' => '邮件渠道未配置',
+        default => $reason,
+    };
+}
+
+function renewalFollowupSignals(array $item, string $kind): void
+{
+    if ($kind === 'usage' && isset($item['usage'])) {
+        $u = $item['usage'];
+        echo e($u['baseline_start']), ' / ', e($u['recent_start']), ' / ', e($u['end_exclusive']), '（不含末日） · ',
+            e($u['window_days']), ' 天 / 窗 · ';
+        if ($u['status'] === 'insufficient') {
+            echo '数据不足';
+        } else {
+            echo e($u['baseline_units']), ' → ', e($u['recent_units']), ' · 降幅 ', e($u['drop_percent']), '% · ',
+                $u['status'] === 'matched' ? '命中' : '未命中';
+        }
+    } elseif ($kind === 'billing' && isset($item['billing'])) {
+        $bill = $item['billing']['statement'];
+        if ($bill === null) {
+            echo '无逾期未结账单';
+        } else {
+            echo '账单 #', e($bill['id']), ' · 到期 ', e($bill['due_on']), ' · 逾期 ', e($bill['days_overdue']), ' 天';
+        }
+    } else {
+        echo '—';
+    }
+}
+
 if (!isset($result['case'])):
 ?>
     <section class="panel table-panel retention-filters">
@@ -24,6 +62,7 @@ if (!isset($result['case'])):
             operation($csrf, 'retention.scan', '扫描本月到期订阅', static function (): void {}, ['month' => $result['month']]);
         } ?>
     </section>
+    <?php if (isset($result['followup_rules'])) { require __DIR__ . '/renewal-followup-rules.php'; } ?>
     <?php if ($result['summary'] !== []): ?>
         <section class="panel table-panel">
             <h2>本月续期金额与闭环结果</h2>
@@ -40,6 +79,14 @@ if (!isset($result['case'])):
                     <?php endforeach; ?></tbody>
                 </table>
             </div>
+        </section>
+    <?php endif; ?>
+    <?php if ($result['followup_attribution'] !== []): ?>
+        <section class="panel table-panel">
+            <h2>签署前已有自动跟进的续约</h2>
+            <ul><?php foreach ($result['followup_attribution'] as $attributed): ?>
+                <li><?= e($attributed['cases']) ?> 个案件 · <?= e($money((int) $attributed['signed_minor'], $attributed['currency'])) ?> 已签续约额</li>
+            <?php endforeach; ?></ul>
         </section>
     <?php endif; ?>
     <?php if ($result['items'] === []): ?>
@@ -103,6 +150,7 @@ if (!isset($result['case'])):
             <?php if ($case['follow_up'] !== null): ?><p>下次跟进 <time><?= e($case['follow_up']) ?></time></p><?php endif; ?>
         </section>
     </div>
+    <?php require __DIR__ . '/renewal-followup-timeline.php'; ?>
     <section class="panel table-panel">
         <h2>关联订阅与账单</h2>
         <?php if ($case['subscriptions']['items'] === []): ?><p>这页没有可查看的关联订阅。</p><?php endif; ?>

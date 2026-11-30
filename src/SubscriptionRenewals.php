@@ -24,13 +24,29 @@ final class SubscriptionRenewals
             ORDER BY s.agreement_id,s.term_end LIMIT 51",[$company,$first,$end]);
         $items = [];
         foreach (array_slice($rows,0,50) as $candidate) {
-            $id = $candidate['agreement_id'];
+            $cycle = $this->ensureCycle($actor,$company,$candidate['agreement_id'],$candidate['term_end']);
+            if ($cycle !== null && $cycle['created']) {
+                unset($cycle['created']);
+                $items[] = $cycle;
+            }
+        }
+        return ['month'=>$month,'created'=>count($items),'more'=>count($rows)>50,'items'=>$items];
+    }
+
+    public function ensureCycle(Access $actor, int $company, int $id, string $term): ?array
+    {
+        $actor->allow($company, 'manager');
+        return $this->db->transaction(function () use ($actor, $company, $id, $term): ?array {
             [$contract,,$owner] = (new SuccessContracts($this->db))->lock($actor,$company,$id);
-            $term = $candidate['term_end'];
-            if ($contract['state']==='ended' || $this->db->row('SELECT id FROM subscription_renewals WHERE company_id=? AND agreement_id=? AND term_end=?',[$company,$id,$term])) {
-                continue;
+            $existing = $this->db->row('SELECT id renewal_id,agreement_id,forecast_minor,currency,owner_id FROM subscription_renewals
+                WHERE company_id=? AND agreement_id=? AND term_end=?',[$company,$id,$term]);
+            if ($existing !== null || $contract['state'] === 'ended') {
+                return $existing === null ? null : $existing + ['created' => false];
             }
             $subscriptions = $this->db->rows('SELECT * FROM subscriptions WHERE company_id=? AND agreement_id=? AND term_end=? ORDER BY id FOR UPDATE',[$company,$id,$term]);
+            if ($subscriptions === []) {
+                return null;
+            }
             $finance = 0;
             $exposure = [];
             $day = (new \DateTimeImmutable($term))->modify('-1 day')->format('Y-m-d');
@@ -48,15 +64,17 @@ final class SubscriptionRenewals
                 VALUES (?,?,?,?,?,?,?,?,?)',[$company,$id,$contract['active_revision'],$contract['account_id'],$term,$currency,$finance,Input::json($exposure),$owner]);
             $item = ['renewal_id'=>$renewal,'agreement_id'=>$id,'forecast_minor'=>$finance,'currency'=>$currency,'owner_id'=>$owner];
             (new Audit($this->db))->record($actor,$company,'subscription_renewal',$renewal,1,'retention.scan',$item);
-            $items[] = $item;
-        }
-        return ['month'=>$month,'created'=>count($items),'more'=>count($rows)>50,'items'=>$items];
+            return $item + ['created' => true];
+        });
     }
 
     public function change(Access $actor,int $company,array $data,string $action): array
     {
         $raw = $this->db->row('SELECT agreement_id FROM subscription_renewals WHERE company_id=? AND id=?',[$company,$data['id']])
             ?? throw new BusinessError('未找到续约案件。',404);
+        if ($action === 'retention.close') {
+            (new RenewalFollowupRules($this->db))->lock($company);
+        }
         [$agreement] = (new SuccessContracts($this->db))->lock($actor,$company,$raw['agreement_id']);
         $case = $this->db->row('SELECT * FROM subscription_renewals WHERE company_id=? AND id=? FOR UPDATE',[$company,$data['id']]);
         Accounts::checkVersion($case,$data['version']);
@@ -87,8 +105,10 @@ final class SubscriptionRenewals
                 }
                 $amount = $rec['value_minor'];
             }
-            $this->db->run('UPDATE subscription_renewals SET state=?,close_reason=?,signed_agreement_id=?,signed_revision=?,signed_minor=?,follow_up=NULL,version=version+1
-                WHERE company_id=? AND id=?',[$outcome,$reason,$signed,$rec['revision'] ?? null,$amount,$company,$case['id']]);
+            $stamp = $this->db->row('SELECT UTC_TIMESTAMP(6) AS stamp')['stamp'];
+            $this->db->run('UPDATE subscription_renewals SET state=?,close_reason=?,signed_agreement_id=?,signed_revision=?,signed_minor=?,follow_up=NULL,version=version+1,
+                closed_at=? WHERE company_id=? AND id=?',[$outcome,$reason,$signed,$rec['revision'] ?? null,$amount,$stamp,$company,$case['id']]);
+            (new RenewalFollowups($this->db))->closeCase($company, $case['id'], $outcome, $stamp);
             $result = ['state'=>$outcome,'signed_minor'=>$amount,'signed_agreement_id'=>$signed,'forecast_minor'=>$case['forecast_minor']];
         }
         $result += ['renewal_id'=>$case['id'],'agreement_id'=>$agreement['id'],'version'=>$case['version']+1];
@@ -127,6 +147,13 @@ final class SubscriptionRenewals
         $items = array_slice($rows,0,50);
         $result = ['month'=>$month,'items'=>$items,'summary'=>$summary,'next_before'=>count($rows)>50 ? $rows[49]['id'] : null];
         if ($workbench) {
+            $result['followup_attribution'] = $this->db->rows('SELECT r.currency,COUNT(*) cases,SUM(r.signed_minor) signed_minor' . $where .
+                " AND r.state='renewed' AND EXISTS (
+                    SELECT 1 FROM renewal_followup_sequences q
+                    JOIN renewal_followup_steps s ON s.company_id=q.company_id AND s.sequence_id=q.id
+                    JOIN agreement_versions v ON v.company_id=r.company_id AND v.agreement_id=r.signed_agreement_id AND v.revision=r.signed_revision
+                    WHERE q.company_id=r.company_id AND q.renewal_id=r.id AND s.state IN ('delivered','task') AND s.confirmed_at<=v.decided_at
+                ) GROUP BY r.currency ORDER BY r.currency", $params);
             $today = new \DateTimeImmutable('today', new \DateTimeZone('UTC'));
             $asOf = $today->format('Y-m-d');
             $withinMonth = $today->modify('+30 days')->format('Y-m-d');
@@ -144,7 +171,7 @@ final class SubscriptionRenewals
         return $result;
     }
 
-    public function workbenchCase(Access $actor, int $company, int $id, int $subscriptionBefore): array
+    public function workbenchCase(Access $actor, int $company, int $id, int $subscriptionBefore, int $followupAfter = 0): array
     {
         $actor->allow($company, 'manager', 'success');
         $case = $this->db->row(
@@ -169,6 +196,13 @@ final class SubscriptionRenewals
         );
         $case['subscriptions'] = (new Subscriptions($this->db))->register(
             $actor, $company, $subscriptionBefore, $agreement, $case['term_end'],
+        );
+        $case['followups'] = (new RenewalFollowups($this->db))->forCase($company, $id, $followupAfter);
+        $case['signed_contract'] = $case['signed_agreement_id'] === null ? null : $this->db->row(
+            'SELECT a.reference_no,v.starts_on,v.decided_at AS signed_at FROM agreement_versions v
+             JOIN agreements a ON a.company_id=v.company_id AND a.id=v.agreement_id
+             WHERE v.company_id=? AND v.agreement_id=? AND v.revision=?',
+            [$company, $case['signed_agreement_id'], $case['signed_revision']],
         );
         return $case;
     }

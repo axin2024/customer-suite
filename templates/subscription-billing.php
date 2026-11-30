@@ -114,6 +114,7 @@ $disputeStates = ['open'=>'待复核','held'=>'继续冻结','credited'=>'已抵
 </section>
 <?php endforeach; ?>
 <?php foreach ($bill['payments'] as $payment): ?><p>到账 <?= e($payment['received_on']) ?> · <?= e($payment['receipt_no']) ?> · <?= e($money($payment['amount_minor'])) ?></p><?php endforeach; ?></section>
+<?php if ($bill['due_on'] !== null): ?><p>账单到期日 <time><?= e($bill['due_on']) ?></time></p><?php endif; ?>
 <?php
 if ($actor->has($chosen,'manager','service')) {
     $choices = [];
@@ -129,6 +130,7 @@ if ($actor->has($chosen,'manager','service')) {
 if ($finance && $bill['state']==='draft') {
     formPanel('复核草账',$csrf,'billing.lock','锁定当前版本',static function () use ($bill): void {
         echo '<p>',e($bill['billing_period']),' · v',e($bill['statement_rev']),'</p>';
+        field('due_on', '账单到期日（默认锁定后 30 天）', 'date', false);
     },$ref+['digest'=>$bill['digest']]);
 }
 if ($finance && $bill['state']==='locked') {

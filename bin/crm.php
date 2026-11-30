@@ -11,6 +11,7 @@ use CustomerSuite\Identity;
 use CustomerSuite\Input;
 use CustomerSuite\Migrations;
 use CustomerSuite\Outreach;
+use CustomerSuite\RenewalFollowups;
 use CustomerSuite\Renewals;
 use CustomerSuite\ServiceTickets;
 
@@ -20,6 +21,7 @@ $command = $argv[1] ?? 'help';
 if ($command === 'help') {
     echo "Customer Suite\n  migrate\n  health\n  init-admin <邮箱> <姓名>\n  sla-sweep <公司编号> <经理编号>\n";
     echo "  renewal-scan <公司编号> <经理编号> [窗口天数]\n  outreach-due <公司编号> <经理编号>\n";
+    echo "  followup-scan <公司编号> <经理编号> [上一页游标]\n  followup-due <公司编号> <经理编号>\n";
     echo "  batch-run <公司编号> <经理编号> [条目数] [任务编号]\n";
     echo "  demo-subscriptions <演示库管理员邮箱>\n";
     echo "  demo-install <演示库管理员邮箱>\n";
@@ -51,6 +53,10 @@ try {
         'renewal-scan' => (new Renewals($db))->scan(new Access($db, Input::id($argv[3] ?? null, '经理编号')),
             Input::id($argv[2] ?? null, '公司编号'), ['window_days' => $argv[4] ?? 30]),
         'outreach-due' => (new Outreach($db))->processDue(new Access($db, Input::id($argv[3] ?? null, '经理编号')),
+            Input::id($argv[2] ?? null, '公司编号')),
+        'followup-scan' => (new RenewalFollowups($db))->scan(new Access($db, Input::id($argv[3] ?? null, '经理编号')),
+            Input::id($argv[2] ?? null, '公司编号'), isset($argv[4]) ? Input::id($argv[4], '上一页游标') : 0, RenewalFollowups::clock()),
+        'followup-due' => (new RenewalFollowups($db))->advance(new Access($db, Input::id($argv[3] ?? null, '经理编号')),
             Input::id($argv[2] ?? null, '公司编号')),
         'batch-run' => (new BatchJobs($db))->run(new Access($db, Input::id($argv[3] ?? null, '经理编号')),
             Input::id($argv[2] ?? null, '公司编号'), Input::integer($argv[4] ?? 20, '条目数', 1, 50),

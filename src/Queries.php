@@ -16,7 +16,13 @@ final class Queries
         $after = isset($query['after']) ? Input::id($query['after']) : 0;
         $cursor = Input::optionalText($query['cursor'] ?? null, '分页标记', 120);
         return match ($resource) {
-            'retention' => (new SubscriptionRenewals($this->db))->board($actor,$company,$query['month'] ?? gmdate('Y-m'),isset($query['before']) ? Input::id($query['before']) : PHP_INT_MAX),
+            'retention' => $id === null
+                ? (new SubscriptionRenewals($this->db))->board($actor,$company,$query['month'] ?? gmdate('Y-m'),isset($query['before']) ? Input::id($query['before']) : PHP_INT_MAX)
+                : (new SubscriptionRenewals($this->db))->workbenchCase($actor, $company, $id,
+                    isset($query['related_before']) ? Input::id($query['related_before']) : PHP_INT_MAX, $after),
+            'followup-rules' => ['items' => array_map(RenewalFollowupRules::decode(...), (new RenewalFollowupRules($this->db))->list($actor, $company))],
+            'followup-preview' => (new RenewalFollowupRules($this->db))->preview($actor, $company, Input::key($query['code'] ?? null, '规则编码', 64),
+                Input::id($query['revision'] ?? null, '规则版本'), $after, RenewalFollowups::clock()),
             'statement' => (new SubscriptionBilling($this->db))->detail($actor,$company,$id ?? throw new BusinessError('须指定账单编号。')),
             'usage-attempts' => (new UsageEvents($this->db))->history($actor,$company,$id ?? throw new BusinessError('须指定订阅编号。'),
                 $query['disposition'] ?? 'conflict',isset($query['before']) ? Input::id($query['before']) : PHP_INT_MAX),

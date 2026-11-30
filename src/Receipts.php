@@ -57,9 +57,10 @@ final class Receipts
     {
         if ($action==='usage.review') {
             $actor->allow($company,'manager','meter');
-        } elseif ($action === 'retention.scan' || str_starts_with($action,'pilot.')) {
+        } elseif ($action === 'retention.scan' || str_starts_with($action,'pilot.')
+            || (str_starts_with($action,'followup.') && $action !== 'followup.change')) {
             $actor->allow($company,'manager');
-        } elseif (str_starts_with($action,'retention.')) {
+        } elseif (str_starts_with($action,'retention.') || $action === 'followup.change') {
             (new SuccessContracts($this->db))->readable($actor,$company,$result['agreement_id']);
         } elseif (in_array($action,['billing.batch','billing.import-payments'],true)) {
             $actor->allow($company,'manager','finance');

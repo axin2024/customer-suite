@@ -46,6 +46,8 @@ docker compose exec -T -e CRM_ADMIN_PASSWORD web php bin/crm.php init-admin admi
 
 线索分配和续约触达支持 [可恢复批量任务](docs/batch-jobs.md)。工作台保存选集，处理器逐条提交，页面显示原记录、结果及可重试项。
 
+订阅续约看板提供 [自动跟进及邮件回执](docs/customer-success.md#订阅续约自动跟进)。运营发布规则，客户经理查看触达、回复、接管待办和已签续约金额。
+
 ## 兼容与验收
 
 - 七份 [产品需求](docs/requirements/01-产品总览-prd.md) 和 [验收标准](docs/requirements/04-验收与运营-prd.md) 随仓库分发。

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use CustomerSuite\Input;
 use CustomerSuite\OutreachGateway;
+use CustomerSuite\RenewalMailGateway;
 
 require dirname(__DIR__) . '/src/bootstrap.php';
 
@@ -18,7 +19,7 @@ if (($argv[1] ?? null) === 'receiver') {
     }
     echo stream_socket_get_name($server, false), "\n";
     fflush(STDOUT);
-    for ($i = 0; $i < 3; $i++) {
+    for ($i = 0; $i < 5; $i++) {
         $client = stream_socket_accept($server, 12);
         if (!is_resource($client)) {
             throw new RuntimeException('Outreach gateway did not connect to the local fixture.');
@@ -46,6 +47,24 @@ if (($argv[1] ?? null) === 'receiver') {
             throw new RuntimeException('Outreach request HMAC, timestamp or idempotency key did not match.');
         }
         $payload = json_decode($body, true, 8, JSON_THROW_ON_ERROR);
+        if ($i === 3) {
+            if (($payload['action'] ?? '') !== 'send' || ($payload['channel'] ?? '') !== 'email' || ($payload['address'] ?? '') !== 'fixture@example.test'
+                || ($payload['subject'] ?? '') !== 'Renewal review' || ($payload['idempotency_key'] ?? '') !== TEST_KEY) {
+                throw new RuntimeException('Unexpected renewal send payload.');
+            }
+            fclose($client);
+            continue;
+        }
+        if ($i === 4) {
+            if ($payload !== ['action' => 'lookup', 'idempotency_key' => TEST_KEY]) {
+                throw new RuntimeException('Renewal lookup must use the same key and omit address data.');
+            }
+            $response = Input::json(['idempotency_key' => TEST_KEY, 'state' => 'accepted', 'reference' => 'renewal-mail-1']);
+            fwrite($client, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "
+                . strlen($response) . "\r\n\r\n" . $response);
+            fclose($client);
+            continue;
+        }
         if (($payload['address'] ?? null) !== 'fixture@example.test' || ($payload['channel'] ?? null) !== 'email'
             || ($payload['idempotency_key'] ?? null) !== TEST_KEY) {
             throw new RuntimeException('Unexpected synthetic outreach payload.');
@@ -75,6 +94,13 @@ if (($argv[1] ?? null) === 'sender') {
             || ($expected === 'retryable' && $result['error'] !== 'gateway_unconfirmed')) {
             throw new RuntimeException('Unexpected webhook outcome for ' . $message . ': ' . Input::json($result));
         }
+    }
+    $renewal = new RenewalMailGateway('https://' . $argv[2] . '/dispatch', TEST_SECRET);
+    $lost = $renewal->request('send', ['idempotency_key' => TEST_KEY, 'channel' => 'email', 'address' => 'fixture@example.test',
+        'subject' => 'Renewal review', 'message' => 'Reply to review your renewal.']);
+    $found = $renewal->request('lookup', ['idempotency_key' => TEST_KEY]);
+    if ($lost !== ['state' => 'unknown'] || $found !== ['state' => 'accepted', 'reference' => 'renewal-mail-1']) {
+        throw new RuntimeException('Renewal gateway did not reconcile the lost response over TLS.');
     }
     exit(0);
 }
@@ -125,7 +151,7 @@ try {
     if (proc_close($process) !== 0) {
         throw new RuntimeException('Local TLS receiver did not pass. ' . $errors);
     }
-    echo "Signed outreach webhook over TLS: 3 scenarios passed.\n";
+    echo "Signed outreach webhook over TLS: 3 legacy scenarios and renewal send/lookup recovery passed.\n";
 } finally {
     if (is_resource($process)) {
         proc_terminate($process);

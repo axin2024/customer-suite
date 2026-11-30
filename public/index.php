@@ -10,13 +10,16 @@ use CustomerSuite\Input;
 use CustomerSuite\Operations;
 use CustomerSuite\Outreach;
 use CustomerSuite\Queries;
+use CustomerSuite\RenewalFollowupRules;
+use CustomerSuite\RenewalFollowups;
 use CustomerSuite\SubscriptionRenewals;
 use CustomerSuite\SubscriptionTerms;
 use CustomerSuite\WebResponse;
 use CustomerSuite\WebSession;
 use CustomerSuite\Workbench;
 
-if (preg_match('#^/subscriptions/[1-9][0-9]*/usage-events$#D', explode('?',$_SERVER['REQUEST_URI'] ?? '/',2)[0])) {
+$path = explode('?', $_SERVER['REQUEST_URI'] ?? '/', 2)[0];
+if ($path === '/renewal-followups/mail-reply' || preg_match('#^/subscriptions/[1-9][0-9]*/usage-events$#D', $path)) {
     require __DIR__.'/api.php';
     return;
 }
@@ -102,10 +105,13 @@ try {
             $_SESSION['flash']['action'] = $action;
         }
         $back['view'] = $view;
-        foreach (['id', 'state', 'queue', 'revision', 'date', 'statement', 'month', 'before', 'renewal_case', 'renewal_before', 'related_before'] as $parameter) {
+        foreach (['id', 'state', 'queue', 'revision', 'date', 'statement', 'month', 'before', 'renewal_case', 'renewal_before', 'related_before', 'followup_after'] as $parameter) {
             if (isset($query[$parameter]) && is_scalar($query[$parameter])) {
                 $back[$parameter] = (string) $query[$parameter];
             }
+        }
+        if ($action === 'followup.rule-save' || $action === 'followup.rule-decide') {
+            $back['rule'] = $_SESSION['flash']['result']['code'];
         }
         if ($view === 'leads') {
             foreach (['source', 'owner', 'cursor'] as $parameter) {
@@ -159,9 +165,19 @@ try {
                 $before = isset($query['before']) ? Input::id($query['before']) : null;
                 $result = isset($query['id'])
                     ? ['month' => $month, 'case' => $renewals->workbenchCase($actor, $chosen, Input::id($query['id']),
-                        isset($query['related_before']) ? Input::id($query['related_before']) : PHP_INT_MAX)]
+                        isset($query['related_before']) ? Input::id($query['related_before']) : PHP_INT_MAX,
+                        isset($query['followup_after']) ? Input::id($query['followup_after']) : 0)]
                     : $renewals->board($actor, $chosen, $month, $before ?? PHP_INT_MAX, true);
                 $result['before'] = $before;
+                if (!isset($result['case']) && $actor->has($chosen, 'manager')) {
+                    $rules = new RenewalFollowupRules($db);
+                    $result['followup_rules'] = $rules->list($actor, $chosen);
+                    $result['followup_selected'] = isset($query['rule']) ? Input::key($query['rule'], '规则编码', 64) : null;
+                    if ($result['followup_selected'] !== null && isset($query['rule_revision'])) {
+                        $result['followup_preview'] = $rules->preview($actor, $chosen, $result['followup_selected'], Input::id($query['rule_revision']),
+                            isset($query['rule_after']) ? Input::id($query['rule_after']) : 0, RenewalFollowups::clock());
+                    }
+                }
             } else {
                 $result = (new Queries($db))->read($actor, $chosen, $view, $query);
             }

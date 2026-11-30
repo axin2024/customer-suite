@@ -166,8 +166,11 @@ final class SubscriptionBilling
                 throw new BusinessError('账单与预览不一致，请重新生成并核对。',409);
             }
             if ($actual['state'] === 'draft') {
-                $this->db->run("UPDATE subscription_statements SET state='locked',locked_by=?,locked_at=UTC_TIMESTAMP(6) WHERE company_id=? AND id=?",
-                    [$actor->userId,$company,$s['id']]);
+                $sub = (new Subscriptions($this->db))->subject($company, $s['subscription_id']);
+                $zone = new \DateTimeZone($sub['billing_timezone']);
+                $due = isset($data['due_on']) ? Input::date($data['due_on']) : (new \DateTimeImmutable('now', $zone))->modify('+30 days')->format('Y-m-d');
+                $this->db->run("UPDATE subscription_statements SET state='locked',locked_by=?,locked_at=UTC_TIMESTAMP(6),due_on=? WHERE company_id=? AND id=?",
+                    [$actor->userId,$due,$company,$s['id']]);
                 (new Audit($this->db))->record($actor,$company,'statement',$s['id'],$actual['statement_rev'],'billing.lock',$actual);
             }
             return $this->receipt($this->statement($company,$s['id']));
@@ -209,7 +212,7 @@ final class SubscriptionBilling
     private function receipt(array $s): array
     {
         return ['subscription_id'=>$s['subscription_id'],'statement_id'=>$s['id'],'statement_rev'=>$s['revision'],'state'=>$s['state'],
-            'billing_period'=>$s['billing_period'],'currency'=>$s['currency'],'total_minor'=>$s['total_minor'],'digest'=>$s['digest']];
+            'billing_period'=>$s['billing_period'],'currency'=>$s['currency'],'total_minor'=>$s['total_minor'],'digest'=>$s['digest'],'due_on'=>$s['due_on']];
     }
 
     public function detail(Access $actor,int $company,int $id): array
