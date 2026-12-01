@@ -7,6 +7,7 @@ namespace CustomerSuite;
 final class Workbench
 {
     public const NAVIGATION = [
+        'field-service' => ['设备报修与现场服务','按设备报修、安排上门并签收服务清单',['manager','subscriber','service','sales','delivery','success']],
         'retention' => ['订阅续约看板','按到期月办理客户保留、续期签约和流失复盘',['manager','success']],
         'subscriptions' => ['订阅运营','开通合同权益，跟踪用量和计费差异',['manager','sales','service','success','finance','meter','subscriber']],
         'accounts' => ['客户档案', '客户主档、联系人与集团关系', ['manager', 'sales', 'success']],

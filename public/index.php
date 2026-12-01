@@ -85,6 +85,10 @@ try {
         if ($action === 'handover.accept' && isset($_FILES['evidence_upload'])) {
             $fields = array_replace($fields, Evidence::uploaded($_FILES['evidence_upload']));
         }
+        if ($action==='repair.message' && ($_FILES['photo']['error']??UPLOAD_ERR_NO_FILE)!==UPLOAD_ERR_NO_FILE) {
+            $fields=array_replace($fields,Evidence::uploaded($_FILES['photo']));
+        }
+        if ($action==='field.submit') {$fields['parts']??=[];}
         if ($action==='billing.import-payments') {
             $file = $_FILES['payments'] ?? [];
             if (($file['error'] ?? null)!==UPLOAD_ERR_OK || ($file['size'] ?? 0)>262144 || !is_uploaded_file($file['tmp_name'])) {
@@ -105,6 +109,7 @@ try {
             $_SESSION['flash']['action'] = $action;
         }
         $back['view'] = $view;
+        if ($action==='portal.repair') {$back['id']=$_SESSION['flash']['result']['id'];}
         foreach (['id', 'state', 'queue', 'revision', 'date', 'statement', 'month', 'before', 'renewal_case', 'renewal_before', 'related_before', 'followup_after'] as $parameter) {
             if (isset($query[$parameter]) && is_scalar($query[$parameter])) {
                 $back[$parameter] = (string) $query[$parameter];
@@ -158,7 +163,9 @@ try {
             $result = $workbench->settings($actor);
         } elseif ($view !== 'home') {
             $section = Workbench::NAVIGATION[$view];
-            if ($view === 'retention') {
+            if ($view==='field-service') {
+                $result=(new CustomerSuite\FieldWorkbench($db))->page($actor,$chosen,$query);
+            } elseif ($view === 'retention') {
                 $renewals = new SubscriptionRenewals($db);
                 $month = Input::text($query['month'] ?? gmdate('Y-m'), '最后服务月', 7);
                 SubscriptionTerms::month($month);

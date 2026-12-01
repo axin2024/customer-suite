@@ -77,6 +77,22 @@ final class Operations
         'service.route' => ['category', 'queue_id:i'],
         'service.grant' => ['agreement_id:i', 'user_id:i', 'allowed:b'],
         'ticket.receive' => ['agreement_id:i', 'category', 'priority', 'title', 'description', 'occurred_at', 'source', 'external_id'],
+        'asset.terms' => ['agreement_id:i','revision:n','starts_on','ends_on','region','free_visits:n','labor_fee','subscription_id:i?'],
+        'asset.register' => ['agreement_id:i','serial_no','region','skill','active_until'],
+        'portal.bind' => ['user_id:i','contact_id:i','org_admin:b'],
+        'asset.grant' => ['asset_id:i','user_id:i','allowed:b'],
+        'portal.repair' => ['asset_id:i','external_id','title','description'],
+        'repair.message' => ['ticket_id:i','body','file_name?','file_base64:f?'],
+        'field.duty' => ['queue_id:i','supervisor_id:i'],
+        'field.shift' => ['engineer_id:i','skill','region','start_at','end_at'],
+        'field.schedule' => ['ticket_id:i','engineer_id:i','start_at','end_at','reason?'],
+        'field.checkin' => ['ticket_id:i','visit_id:i','place'],
+        'field.submit' => ['ticket_id:i','visit_id:i','work_minutes:i','work_notes','parts:j'],
+        'field.accept' => ['ticket_id:i','visit_id:i'],
+        'field.dispute' => ['ticket_id:i','visit_id:i','reason'],
+        'field.review' => ['ticket_id:i','visit_id:i','reason','credit'],
+        'field.void' => ['ticket_id:i','reason'],
+        'field.attach' => ['agreement_id:i','renewal_id:i','days:i'],
         'ticket.review' => ['id:i', 'version:i', 'decision', 'reason'],
         'ticket.assign' => ['id:i', 'version:i', 'owner_id:i?', 'queue_id:i?', 'reason'],
         'ticket.note' => ['id:i', 'version:i', 'body'],
@@ -103,6 +119,9 @@ final class Operations
     public function execute(Access $actor, int $companyId, string $action, string $requestKey, array $input): array
     {
         $data = $this->normalize($action, $input);
+        if ($action==='portal.repair') {
+            (new ServiceAssets($this->db))->portalAsset($actor,$companyId,$data['asset_id']);
+        }
         return (new Receipts($this->db))->run(
             $actor, $companyId, $requestKey, $action, $data,
             fn (): array => $this->dispatch($actor, $companyId, $action, $data),
@@ -112,6 +131,18 @@ final class Operations
     private function dispatch(Access $actor, int $companyId, string $action, array $data): array
     {
         return match ($action) {
+            'asset.terms' => (new ServiceAssets($this->db))->terms($actor,$companyId,$data),
+            'asset.register' => (new ServiceAssets($this->db))->register($actor,$companyId,$data),
+            'portal.bind' => (new ServiceAssets($this->db))->contact($actor,$companyId,$data),
+            'asset.grant' => (new ServiceAssets($this->db))->grant($actor,$companyId,$data),
+            'portal.repair' => (new ServiceTickets($this->db))->portalRepair($actor,$companyId,$data),
+            'repair.message' => (new RepairPortal($this->db))->message($actor,$companyId,$data),
+            'field.duty' => (new FieldVisits($this->db))->duty($actor,$companyId,$data),
+            'field.shift' => (new FieldVisits($this->db))->shift($actor,$companyId,$data),
+            'field.schedule' => (new FieldVisits($this->db))->schedule($actor,$companyId,$data),
+            'field.checkin', 'field.submit' => (new FieldVisits($this->db))->engineer($actor,$companyId,$data,$action==='field.submit'),
+            'field.accept','field.dispute','field.review','field.void' => (new FieldBilling($this->db))->decide($actor,$companyId,$action,$data),
+            'field.attach' => (new FieldReview($this->db))->attach($actor,$companyId,$data),
             'billing.import-payments' => (new BillingReview($this->db))->importPayments($actor,$companyId,$data['csv']),
             'usage.review' => (new UsageEvents($this->db))->review($actor,$companyId,$data),
             'pilot.backfill' => (new SubscriptionPilot($this->db))->backfill($actor,$companyId,$data['limit']),

@@ -20,6 +20,11 @@ $renewalVersion = ['id' => $result['id'], 'version' => $result['version']];
         <?php if ($result['evidence_ref'] !== null): ?><p>签署凭据 <?= e($result['evidence_ref']) ?></p><?php endif; ?>
     <?php elseif (!$result['is_current']): ?><p class="notice">合同到期日或状态已变化，请核对有效合同。</p><?php endif; ?>
 </section>
+<?php if (($facts=$result['field_review']??null)!==null): ?>
+<section class="panel"><h2>现场服务复盘</h2>
+<p>截至 <?= e($facts['as_of_utc']) ?> UTC · <?= e($facts['observation_days']) ?> 天观察窗 · 一次修复 <?= e($facts['first_fix_count']) ?> / <?= e($facts['completed']) ?> · 逾期 <?= count($facts['overdue']) ?> 单</p>
+<?php foreach ($facts['tickets'] as $ticket): ?><p>报修 #<?= e($ticket['ticket_id']) ?> · <?= e($ticket['serial_no']) ?> · <?= e(implode('、',array_column($ticket['revisits'],'reason'))?:'无返访') ?></p><?php endforeach; ?>
+</section><?php endif; ?>
 <?php if ($result['is_current']): ?>
     <?php formPanel('安排续约跟进', $csrf, 'renewal.follow-up', '保存跟进', static function () use ($result): void {
         field('next_follow_up', '下次跟进日', 'date', true, $result['next_follow_up']);

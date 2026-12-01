@@ -55,7 +55,19 @@ final class Receipts
 
     private function assertReadable(Access $actor, int $company, string $action, array $result): void
     {
-        if ($action==='usage.review') {
+        if (in_array($action,['portal.repair','repair.message','field.schedule','field.checkin','field.submit','field.accept','field.dispute','field.review','field.void'],true)) {
+            (new RepairPortal($this->db))->readable($actor,$company,(int)($result['ticket_id']??$result['id']));
+        } elseif (in_array($action,['portal.bind','field.duty','field.shift'],true)) {
+            $actor->allow($company,'manager');
+        } elseif ($action==='asset.grant') {
+            if (!$actor->has($company,'manager')) {(new ServiceAssets($this->db))->portalAsset($actor,$company,$result['asset_id']);}
+        } elseif (in_array($action,['asset.terms','asset.register'],true)) {
+            $actor->allow($company,'manager','sales');
+            $agreement=(new Agreements($this->db))->subject($company,$result['agreement_id']);
+            if (!$actor->has($company,'manager') && $agreement['owner_id']!=$actor->userId) {throw new BusinessError('无权查看该合同。',404);}
+        } elseif ($action==='field.attach') {
+            (new SuccessContracts($this->db))->readable($actor,$company,$result['agreement_id']);
+        } elseif ($action==='usage.review') {
             $actor->allow($company,'manager','meter');
         } elseif ($action === 'retention.scan' || str_starts_with($action,'pilot.')
             || (str_starts_with($action,'followup.') && $action !== 'followup.change')) {

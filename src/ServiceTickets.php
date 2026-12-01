@@ -28,6 +28,20 @@ final class ServiceTickets
     public function receive(Access $actor, int $company, array $data): array
     {
         $actor->allow($company, 'manager', 'service');
+        return $this->intake($actor,$company,$data,null);
+    }
+
+    public function portalRepair(Access $actor, int $company, array $data): array
+    {
+        $actor->allow($company,'subscriber');
+        return $this->intake($actor,$company,[
+            'category'=>'incident','priority'=>'P3','title'=>$data['title'],'description'=>$data['description'],
+            'occurred_at'=>null,'source'=>'asset-portal-'.$actor->userId,'external_id'=>$data['external_id'],
+        ],$data['asset_id']);
+    }
+
+    private function intake(Access $actor, int $company, array $data, ?int $assetId): array
+    {
         $category = Input::choice($data['category'], '服务分类', array_keys(ServiceSettings::CATEGORIES));
         $priority = Input::choice($data['priority'], '工单优先级', ServiceSettings::PRIORITIES);
         $title = Input::text($data['title'], '工单标题', 180);
@@ -35,11 +49,15 @@ final class ServiceTickets
         $date = $this->eventTime($data['occurred_at']);
         $source = Input::key($data['source'], '工单来源', 64);
         $external = Input::key($data['external_id'], '外部编号', 128);
-        return $this->db->transaction(function () use ($actor, $company, $data, $category, $priority, $title, $description, $date, $source, $external): array {
-            $contract = $this->agreements->subject($company, $data['agreement_id'], true);
-            $this->contractAccess($actor, $company, $contract['id'], true);
+        return $this->db->transaction(function () use ($actor, $company, $data, $category, $priority, $title, $description, $date, $source, $external,$assetId): array {
+            $assets = new ServiceAssets($this->db);
+            $asset = $assetId === null ? null : $assets->portalAsset($actor,$company,$assetId,true);
+            $contract = $this->agreements->subject($company, $asset['agreement_id'] ?? $data['agreement_id'], true);
+            if ($asset === null) {
+                $this->contractAccess($actor, $company, $contract['id'], true);
+            }
             $keys = [$company, $source, $external];
-            $digest = Input::digest([$contract['id'], $category, $priority, $title, $description, $date]);
+            $digest = Input::digest([$contract['id'], $category, $priority, $title, $description, $assetId ?? $date]);
             $this->db->run('INSERT INTO service_events (company_id,source,external_id,payload_digest,received_by,occurred_at)
                 VALUES (?,?,?,?,?,?) ON DUPLICATE KEY UPDATE payload_digest = payload_digest', [...$keys, $digest, $actor->userId, $date]);
             $event = $this->db->row('SELECT payload_digest,result FROM service_events WHERE company_id = ? AND source = ? AND external_id = ? FOR UPDATE', $keys);
@@ -60,6 +78,9 @@ final class ServiceTickets
                 $this->clocks->start($company, $id, $priority, $policy, $date);
             }
             $result = $this->result($this->row($company, $id), $date);
+            if ($asset !== null) {
+                $result['entitlement']=$assets->reserve($company,$asset,$signed,$id,$date,$contract['state']!=='ended');
+            }
             $this->db->run('UPDATE service_events SET ticket_id = ?,result = ? WHERE company_id = ? AND source = ? AND external_id = ?',
                 [$id, Input::json($result), ...$keys]);
             $this->audit->record($actor, $company, 'ticket', $id, 1, 'ticket.receive',
@@ -158,13 +179,33 @@ final class ServiceTickets
             };
             $columns = array_shift($update);
             if ($action !== 'close') {
-                $this->escalate($actor, $ticket, $at);
-                $policy = $this->settings->policyById($company, $ticket['policy_id']);
-                $this->clocks->change($ticket, $policy, $action, $at);
+                $this->changeClock($actor,$ticket,$action,$at);
             }
             $this->db->run('UPDATE service_tickets SET ' . $columns . ',last_event_at = ? WHERE company_id = ? AND id = ?', [...$update, $at, $company, $id]);
             return $this->record($actor, $ticket, 'ticket.' . $action, $at, ['reason' => $reason]);
         });
+    }
+
+    private function changeClock(Access $actor,array $ticket,string $action,string $at):void
+    {
+        $this->escalate($actor,$ticket,$at);
+        $policy=$this->settings->policyById($ticket['company_id'],$ticket['policy_id']);
+        $this->clocks->change($ticket,$policy,$action,$at);
+    }
+
+    public function fieldProgress(Access $actor,int $company,int $id,int $visitId,bool $submitted):void
+    {
+        $actor->allow($company,'delivery');
+        $visit=$this->db->row('SELECT engineer_id,checked_in_at,submitted_at FROM field_visits WHERE company_id=? AND ticket_id=? AND id=? FOR UPDATE',[$company,$id,$visitId]);
+        if (!$visit || $actor->userId!==$visit['engineer_id'] || $visit[$submitted?'submitted_at':'checked_in_at']===null) {throw new BusinessError('未找到当前工程师的现场回执。',404);}
+        $ticket=$this->row($company,$id,true);
+        if ($ticket['state']!=='open' || (!$submitted && $ticket['responded_at']!==null)) {return;}
+        $at=$this->ticketTime($ticket,null);
+        $action=$submitted?'resolve':'respond';
+        $this->changeClock($actor,$ticket,$action,$at);
+        $update=$submitted?"resolved_at=?,state='resolved'":'responded_at=?';
+        $this->db->run("UPDATE service_tickets SET $update,last_event_at=? WHERE company_id=? AND id=?",[$at,$at,$company,$id]);
+        $this->record($actor,$ticket,'field.'.$action,$at,['visit_id'=>$visitId]);
     }
 
     public function sweep(Access $actor, int $company, ?string $occurredAt = null): array
@@ -289,8 +330,11 @@ final class ServiceTickets
         if ($due === null) {
             return false;
         }
-        $this->db->run('INSERT INTO service_escalations (company_id,ticket_id,clock_kind,missed_deadline,detected_at,detected_by)
-            VALUES (?,?,?,?,?,?)', [$company, $id, $due['kind'], $due['deadline_at'], $at, $actor->userId]);
+        $duty=$this->db->row('SELECT d.supervisor_id FROM service_duty_supervisors d JOIN users u ON u.id=d.supervisor_id AND u.active=1
+            WHERE d.company_id=? AND d.queue_id=? AND (u.is_admin=1 OR EXISTS(SELECT 1 FROM memberships m WHERE m.company_id=d.company_id AND m.user_id=u.id AND m.role=\'manager\'))',
+            [$company,$ticket['queue_id']]);
+        $this->db->run('INSERT INTO service_escalations (company_id,ticket_id,clock_kind,missed_deadline,detected_at,detected_by,supervisor_id)
+            VALUES (?,?,?,?,?,?,?)', [$company, $id, $due['kind'], $due['deadline_at'], $at, $actor->userId,$duty['supervisor_id']??null]);
         $this->db->run('UPDATE service_tickets SET escalation_level = 1 WHERE company_id = ? AND id = ?', [$company, $id]);
         $this->audit->record($actor, $company, 'ticket', $id, $ticket['version'] + 1, 'ticket.escalate', ['clock_kind' => $due['kind'], 'due_at' => $due['deadline_at']]);
         return true;

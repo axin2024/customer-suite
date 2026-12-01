@@ -25,6 +25,13 @@ final class SubscriptionBilling
         }
         $lines = ['fixed'=>['origin_period'=>$period,'origin_key'=>'fixed','kind'=>'fixed','usage_id'=>null,'plan_id'=>$rate['plan_id'],
             'rate_rev'=>$rate['entitlement_rev'],'quantity'=>1,'amount_minor'=>$fee,'detail'=>['segments'=>$segments]]];
+        $charges=$this->db->rows('SELECT id,ticket_id,kind,original_id,gross_minor,discount_minor,amount_minor FROM field_charges
+            WHERE company_id=? AND subscription_id=? AND billing_period=? ORDER BY id',[$sub['company_id'],$sub['id'],$period]);
+        foreach ($charges as $charge) {
+            $ref='field:'.$charge['id'];
+            $lines[$ref]=['origin_period'=>$period,'origin_key'=>$ref,'kind'=>'field_service','usage_id'=>null,'plan_id'=>$rate['plan_id'],
+                'rate_rev'=>$rate['entitlement_rev'],'quantity'=>$charge['kind']==='charge'?1:-1,'amount_minor'=>$charge['amount_minor'],'detail'=>$charge];
+        }
         if ($sub['paid_from'] === null) {
             return $lines;
         }

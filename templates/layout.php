@@ -108,6 +108,8 @@ $title = $section[0] ?? ($view === 'settings' ? '组织与权限' : '工作台')
                     <?php require __DIR__ . '/settings.php'; ?>
                 <?php elseif ($view === 'subscriptions' && $result !== null): ?>
                     <?php require __DIR__ . '/subscriptions.php'; ?>
+                <?php elseif ($view==='field-service' && $result!==null): ?>
+                    <?php require __DIR__.'/field-service.php'; ?>
                 <?php elseif ($view === 'retention' && $result !== null): ?>
                     <?php require __DIR__ . '/retention.php'; ?>
                 <?php elseif ($view === 'service-settings' && $result !== null): ?>

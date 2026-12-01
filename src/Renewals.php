@@ -180,6 +180,8 @@ final class Renewals
         $renewal['legal_name'] = $contract['legal_name'];
         $renewal['is_current'] = $this->isCurrent($company, $renewal, $contract);
         $renewal['timeline'] = $this->audit->timeline($company, 'renewal', $id, $after);
+        $attached=$this->db->row('SELECT snapshot FROM field_renewal_reviews WHERE company_id=? AND renewal_id=?',[$company,$id]);
+        $renewal['field_review']=$attached?json_decode($attached['snapshot'],true,64,JSON_THROW_ON_ERROR):null;
         return $renewal;
     }
 

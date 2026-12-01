@@ -57,7 +57,7 @@ if ($finance) {
 <?php if (!isset($result['statement'])) { return; }
 $bill = $result['statement'];
 $ref = ['id'=>$bill['statement_id'],'version'=>$bill['statement_rev']];
-$kinds = ['fixed'=>'固定费','overage'=>'超量费','adjustment'=>'跨期调整'];
+$kinds = ['fixed'=>'固定费','overage'=>'超量费','adjustment'=>'跨期调整','field_service'=>'现场服务'];
 $groups = array_fill_keys(array_keys($kinds), []);
 foreach ($bill['lines'] as $line) {
     $groups[$line['kind']][] = $line;

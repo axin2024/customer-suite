@@ -24,6 +24,15 @@ try {
     $actor = $session->actor() ?? throw new BusinessError('请先登录。', 401);
     session_write_close();
     $company = Input::id($_GET['company'] ?? null, '公司');
+    if (($_GET['kind']??'')==='field-service') {
+        $record=(new CustomerSuite\RepairPortal($db))->record($actor,$company,Input::id($_GET['ticket']??null));
+        $rows=[];
+        foreach ($record['visits'] as $visit) {
+            $rows[]=[$record['ticket_id'],$record['serial_no'],$visit['visit_no'],$visit['engineer'],$visit['work_minutes'],$visit['parts_minor'],$visit['revisit_reason']];
+        }
+        SpreadsheetCsv::send('repair-'.$record['ticket_id'].'.csv',['报修单','资产序列号','上门次数','工程师','工时分钟','备件金额（最小货币单位）','返访原因'],$rows);
+        exit;
+    }
     if (($_GET['kind'] ?? '') === 'billing-open') {
         SpreadsheetCsv::send('billing-open-'.$company.'.csv',['类型','订阅号','处理编号','关联编号'],
             (new CustomerSuite\SubscriptionPilot($db))->outstanding($actor,$company));
